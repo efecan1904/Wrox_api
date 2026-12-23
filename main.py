@@ -2,8 +2,12 @@ import os, re, sqlite3, requests
 from flask import Flask, jsonify, request
 
 app = Flask(__name__)
-DATA_DIR = "."
 DB_PATH = "wrox_api.db"
+
+# GitHub'daki mevcut dosya isimleri
+PLAKA_FILE = "Newton_Plaka_Data.txt"
+TC_FILE = "150k data tc ad soyad adres.txt"
+TELEKOM_FILE = "Turk_Telekom_Data_NewtonCheck.txt"
 
 def init_db():
     conn = sqlite3.connect(DB_PATH)
@@ -17,11 +21,10 @@ def init_db():
     conn.commit()
 
     # 1. PLAKA
-    p_path = os.path.join(DATA_DIR, "plaka.txt")
-    if os.path.exists(p_path) and c.execute("SELECT count(*) FROM plaka").fetchone()[0] == 0:
+    if os.path.exists(PLAKA_FILE) and c.execute("SELECT count(*) FROM plaka").fetchone()[0] == 0:
         pat = re.compile(r"VALUES\s*\(\s*\d+\s*,\s*'([^']*)'\s*,\s*'([^']*)'")
         rows = []
-        with open(p_path, encoding="utf-8", errors="ignore") as f:
+        with open(PLAKA_FILE, encoding="utf-8", errors="ignore") as f:
             for line in f:
                 m = pat.search(line)
                 if m: rows.append((m.group(1).strip().upper(), m.group(2).strip()))
@@ -30,10 +33,9 @@ def init_db():
         print(f"[API] Plaka: {len(rows)}")
 
     # 2. TC BİLGİ
-    t_path = os.path.join(DATA_DIR, "tc_bilgi.txt")
-    if os.path.exists(t_path) and c.execute("SELECT count(*) FROM tc").fetchone()[0] == 0:
+    if os.path.exists(TC_FILE) and c.execute("SELECT count(*) FROM tc").fetchone()[0] == 0:
         tc_rows, gsm_rows = [], []
-        with open(t_path, encoding="utf-8", errors="ignore") as f:
+        with open(TC_FILE, encoding="utf-8", errors="ignore") as f:
             for line in f:
                 line = line.strip()
                 if not line or not line[0].isdigit(): continue
@@ -53,28 +55,10 @@ def init_db():
         conn.commit()
         print(f"[API] TC: {len(tc_rows)}")
 
-    # 3. GSM-TC
-    g_path = os.path.join(DATA_DIR, "gsm_tc.txt")
-    if os.path.exists(g_path) and c.execute("SELECT count(*) FROM gsm_tc").fetchone()[0] == 0:
-        gsm_rows = []
-        with open(g_path, encoding="utf-8", errors="ignore") as f:
-            for i, line in enumerate(f):
-                if i == 0 and line.startswith("TCid"): continue
-                p = line.strip().split(",")
-                if len(p) >= 2 and len(p[0]) == 11:
-                    gsm_rows.append((p[1].strip(), p[0].strip()))
-                if len(gsm_rows) >= 100000:
-                    c.executemany("INSERT OR IGNORE INTO gsm_tc VALUES (?,?)", gsm_rows)
-                    gsm_rows = []
-        if gsm_rows: c.executemany("INSERT OR IGNORE INTO gsm_tc VALUES (?,?)", gsm_rows)
-        conn.commit()
-        print("[API] GSM-TC tamam")
-
-    # 4. TELEKOM
-    tt_path = os.path.join(DATA_DIR, "telekom.txt")
-    if os.path.exists(tt_path) and c.execute("SELECT count(*) FROM telekom").fetchone()[0] == 0:
+    # 3. TELEKOM
+    if os.path.exists(TELEKOM_FILE) and c.execute("SELECT count(*) FROM telekom").fetchone()[0] == 0:
         tt_rows = []
-        with open(tt_path, encoding="utf-8", errors="ignore") as f:
+        with open(TELEKOM_FILE, encoding="utf-8", errors="ignore") as f:
             for line in f:
                 line = line.strip()
                 if not line or line.startswith("Türk Telekom"): continue
@@ -108,16 +92,6 @@ def norm_gsm(g):
     if len(g) == 11 and g.startswith("05"): return g[1:]
     if len(g) == 12 and g.startswith("905"): return g[2:]
     return g
-
-# ---------- YARDIMCI: KENDİNE REQUEST ATAN FONKSİYON ----------
-def test_requests():
-    url = "https://wrox-api.onrender.com"
-    for path in ["/plaka/26AA155", "/adsoyad?ad=AHMET&il=İSTANBUL"]:
-        try:
-            r = requests.get(url + path, timeout=10)
-            print(f"[TEST] {path} -> {r.status_code}: {r.text[:120]}")
-        except Exception as e:
-            print(f"[TEST] {path} hata: {e}")
 
 # ---------- ENDPOINTLER ----------
 @app.route("/plaka/<plaka>")
@@ -212,7 +186,7 @@ def ep_stats():
 
 @app.route("/")
 def home():
-    return "<body style='background:#000;color:#fff;font-family:sans-serif;padding:40px'><h1>WROX API</h1><p>Plaka, TC, GSM, Telekom aktif.</p></body>"
+    return "<body style='background:#000;color:#fff;font-family:sans-serif;padding:40px'><h1>WROX API</h1><p>Plaka, TC, Telekom aktif.</p></body>"
 
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 8080)))
