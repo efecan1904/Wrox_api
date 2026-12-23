@@ -16,6 +16,7 @@ import threading
 from datetime import datetime
 from flask import Flask, jsonify, request
 import requests
+import ijson
 from PIL import Image
 from PIL.ExifTags import TAGS, GPSTAGS
 
@@ -158,8 +159,8 @@ def init_db():
                 if name.endswith("/"):
                     continue
                 with z.open(name) as f:
-                    data = None
                     raw = f.read()
+                    data = None
                     for enc in ("utf-8", "utf-16", "iso-8859-9", "latin-1"):
                         try:
                             data = raw.decode(enc)
@@ -223,7 +224,7 @@ def init_db():
             c.executemany("INSERT OR IGNORE INTO turknet VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", tn_rows)
         conn.commit()
 
-    # 6. SİCİL (ZIP) — BELLEK DOSTU
+    # 6. SİCİL (ZIP) — ijson ile STREAMING
     if os.path.exists(SICIL_ZIP) and c.execute("SELECT count(*) FROM sicil").fetchone()[0] == 0:
         try:
             with zipfile.ZipFile(SICIL_ZIP) as z:
@@ -231,21 +232,35 @@ def init_db():
                     if not name.lower().endswith(".txt"):
                         continue
                     with z.open(name) as f:
-                        raw = f.read().decode("utf-8", errors="ignore").strip()
-                        data = json.loads(raw)
-                        kayitlar = data.get("Veri") or []
+                        items = ijson.items(f, "Veri.item")
                         rows = []
-                        for k in kayitlar:
+                        sayi = 0
+                        for k in items:
                             rows.append((
-                                k.get("ESKI_DOSYA_ID"), k.get("BARO_ID"), k.get("KURUM_ID"),
-                                k.get("KURUM_TURU_ADI", ""), k.get("KURUM_ADI", ""), k.get("ATAMA_NO", ""),
-                                k.get("GOREV_TARIHI", ""), k.get("DURUSMA_GOREV_ZAMANI", ""), k.get("DOSYA_NO", ""),
-                                k.get("KISI_ADI", ""), k.get("KISI_SOYAD", ""), k.get("KISI_SUC_ADI", ""), k.get("KISI_TIP_ADI", ""),
-                                k.get("AVUKAT_ID"), k.get("AVUKAT_ADI", ""), k.get("AVUKAT_SOYADI", ""),
-                                str(k.get("AVUKAT_TC_KIMLIK_NO", "")), k.get("AVUKAT_SICIL_NO", ""),
-                                k.get("ODEME_DURUM_ADI", ""), k.get("DOSYA_DURUM_ADI", ""), k.get("KURUM_ADI", "")
+                                k.get("ESKI_DOSYA_ID"),
+                                k.get("BARO_ID"),
+                                k.get("KURUM_ID"),
+                                k.get("KURUM_TURU_ADI", ""),
+                                k.get("KURUM_ADI", ""),
+                                k.get("ATAMA_NO", ""),
+                                k.get("GOREV_TARIHI", ""),
+                                k.get("DURUSMA_GOREV_ZAMANI", ""),
+                                k.get("DOSYA_NO", ""),
+                                k.get("KISI_ADI", ""),
+                                k.get("KISI_SOYAD", ""),
+                                k.get("KISI_SUC_ADI", ""),
+                                k.get("KISI_TIP_ADI", ""),
+                                k.get("AVUKAT_ID"),
+                                k.get("AVUKAT_ADI", ""),
+                                k.get("AVUKAT_SOYADI", ""),
+                                str(k.get("AVUKAT_TC_KIMLIK_NO", "")),
+                                k.get("AVUKAT_SICIL_NO", ""),
+                                k.get("ODEME_DURUM_ADI", ""),
+                                k.get("DOSYA_DURUM_ADI", ""),
+                                k.get("KURUM_ADI", "")
                             ))
-                            if len(rows) >= 1000:
+                            sayi += 1
+                            if len(rows) >= 500:
                                 c.executemany("""INSERT INTO sicil (
                                     eski_dosya_id, baro_id, kurum_id, kurum_turu, kurum_adi, atama_no,
                                     gorev_tarihi, durusma_zamani, dosya_no, kisi_adi, kisi_soyad,
@@ -261,7 +276,7 @@ def init_db():
                                 avukat_tc, avukat_sicil_no, odeme_durum_adi, dosya_durum_adi, basari_durumu
                             ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""", rows)
                         conn.commit()
-                        print("[API] Sicil yüklendi")
+                        print(f"[API] Sicil yüklendi: {sayi}")
         except Exception as e:
             print(f"[API] Sicil yüklenemedi: {e}")
 
