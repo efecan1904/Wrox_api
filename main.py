@@ -12,12 +12,10 @@ TELEKOM_FILE = "Turk_Telekom_Data_NewtonCheck.txt"
 MERNS_ZIP = "2015mernisdata.zip"
 TURKNET_ZIP = "Türknetdata.zip"
 
-# ---------- TELEGRAM AYARLARI ----------
 TELEGRAM_USERNAME = "exercan"
 BOT_TOKEN = "9065024240:AAHJX2JFAC27GWYSlllJyk8c3q7JVUmvIys"
 ADMIN_CHAT_ID = 9018995687
 
-# ---------- 5 DAKİKA KEEP-ALIVE ----------
 def keep_alive():
     time.sleep(15)
     while True:
@@ -31,16 +29,14 @@ def keep_alive():
         time.sleep(300)
 
 def read_file_smart(path):
-    with open(path, "rb") as f:
-        raw = f.read()
+    with open(path, "rb") as f: raw = f.read()
     for enc in ("utf-8", "utf-8-sig", "iso-8859-9", "latin-1", "utf-16"):
         try: return raw.decode(enc)
         except: continue
     return raw.decode("utf-8", errors="ignore")
 
 def init_db():
-    conn = sqlite3.connect(DB_PATH)
-    c = conn.cursor()
+    conn = sqlite3.connect(DB_PATH); c = conn.cursor()
     c.execute("CREATE TABLE IF NOT EXISTS plaka (plaka TEXT PRIMARY KEY, isim TEXT)")
     c.execute("CREATE TABLE IF NOT EXISTS tc (tc TEXT PRIMARY KEY, adsoyad TEXT, adres TEXT)")
     c.execute("CREATE TABLE IF NOT EXISTS gsm_tc (gsm TEXT PRIMARY KEY, tc TEXT)")
@@ -50,12 +46,14 @@ def init_db():
     c.execute("""CREATE TABLE IF NOT EXISTS mernis (
         tc TEXT PRIMARY KEY, ad TEXT, soyad TEXT, anne TEXT, baba TEXT,
         dogum_yeri TEXT, dogum_tarihi TEXT, cinsiyet TEXT,
-        il TEXT, ilce TEXT, mahalle TEXT, cadde TEXT, kapi TEXT, daire TEXT
-    )""")
+        il TEXT, ilce TEXT, mahalle TEXT, cadde TEXT, kapi TEXT, daire TEXT)""")
     c.execute("CREATE INDEX IF NOT EXISTS idx_mernis_ad ON mernis(ad)")
     c.execute("CREATE INDEX IF NOT EXISTS idx_mernis_soyad ON mernis(soyad)")
     c.execute("CREATE INDEX IF NOT EXISTS idx_mernis_il ON mernis(il)")
-    c.execute("CREATE TABLE IF NOT EXISTS turknet (tc TEXT PRIMARY KEY, ad TEXT, soyad TEXT, unvan TEXT, anne TEXT, baba TEXT, dogum_yeri TEXT, dogum_tarihi TEXT, il TEXT, ilce TEXT, mahalle TEXT, cadde TEXT, gsm TEXT, email TEXT, tarife TEXT, enlem TEXT, boylam TEXT, hizmet_no TEXT, aktif TEXT)")
+    c.execute("""CREATE TABLE IF NOT EXISTS turknet (
+        tc TEXT PRIMARY KEY, ad TEXT, soyad TEXT, unvan TEXT, anne TEXT, baba TEXT,
+        dogum_yeri TEXT, dogum_tarihi TEXT, il TEXT, ilce TEXT, mahalle TEXT, cadde TEXT,
+        gsm TEXT, email TEXT, tarife TEXT, enlem TEXT, boylam TEXT, hizmet_no TEXT, aktif TEXT)""")
     c.execute("CREATE INDEX IF NOT EXISTS idx_turknet_ad ON turknet(ad)")
     c.execute("CREATE INDEX IF NOT EXISTS idx_turknet_soyad ON turknet(soyad)")
     c.execute("CREATE INDEX IF NOT EXISTS idx_turknet_il ON turknet(il)")
@@ -64,8 +62,7 @@ def init_db():
     if os.path.exists(PLAKA_FILE) and c.execute("SELECT count(*) FROM plaka").fetchone()[0] == 0:
         pat = re.compile(r"VALUES\s*\(\s*\d+\s*,\s*'([^']*)'\s*,\s*'([^']*)'")
         rows = [(m.group(1).strip().upper(), m.group(2).strip()) for line in read_file_smart(PLAKA_FILE).splitlines() if (m := pat.search(line))]
-        c.executemany("INSERT OR IGNORE INTO plaka VALUES (?,?)", rows)
-        conn.commit()
+        c.executemany("INSERT OR IGNORE INTO plaka VALUES (?,?)", rows); conn.commit()
 
     if os.path.exists(TC_FILE) and c.execute("SELECT count(*) FROM tc").fetchone()[0] == 0:
         tc_rows, gsm_rows = [], []
@@ -76,19 +73,17 @@ def init_db():
             if not tc.isdigit(): continue
             rest = line[11:].strip()
             nums = re.findall(r"\b(?:0?5\d{2}[\s-]?\d{3}[\s-]?\d{2}[\s-]?\d{2})\b", rest)
-            clean_nums = [re.sub(r"\D", "", n) for n in nums]
+            clean = [re.sub(r"\D", "", n) for n in nums]
             first_idx = rest.find(nums[0]) if nums else len(rest)
             adsoyad = rest[:first_idx].strip()
             adres = rest[first_idx:]
             for n in nums: adres = adres.replace(n, "", 1)
             adres = re.sub(r"\s+", " ", adres).strip()
             tc_rows.append((tc, adsoyad, adres))
-            for n in clean_nums:
-                if len(n) == 10 and n.startswith("5"):
-                    gsm_rows.append((n, tc))
+            for n in clean:
+                if len(n) == 10 and n.startswith("5"): gsm_rows.append((n, tc))
         c.executemany("INSERT OR IGNORE INTO tc VALUES (?,?,?)", tc_rows)
-        c.executemany("INSERT OR IGNORE INTO gsm_tc VALUES (?,?)", gsm_rows)
-        conn.commit()
+        c.executemany("INSERT OR IGNORE INTO gsm_tc VALUES (?,?)", gsm_rows); conn.commit()
 
     if os.path.exists(TELEKOM_FILE) and c.execute("SELECT count(*) FROM telekom").fetchone()[0] == 0:
         tt_rows = []
@@ -97,23 +92,20 @@ def init_db():
             if not line or "telekom" in line.lower(): continue
             nums = re.findall(r"\b(?:0?5\d{2}[\s-]?\d{3}[\s-]?\d{2}[\s-]?\d{2})\b", line)
             if not nums: continue
-            clean_nums = [re.sub(r"\D", "", n) for n in nums]
-            idx = line.find(nums[0])
-            adsoyad = line[:idx].strip()
+            clean = [re.sub(r"\D", "", n) for n in nums]
+            idx = line.find(nums[0]); adsoyad = line[:idx].strip()
             if not adsoyad: continue
             adres = line[idx + len(nums[0]):].strip()
             for n in nums[1:]: adres = adres.replace(n, "", 1).strip()
-            tt_rows.append((adsoyad, ",".join(clean_nums), re.sub(r"\s+", " ", adres)))
-        c.executemany("INSERT INTO telekom (adsoyad, telefon, adres) VALUES (?,?,?)", tt_rows)
-        conn.commit()
+            tt_rows.append((adsoyad, ",".join(clean), re.sub(r"\s+", " ", adres)))
+        c.executemany("INSERT INTO telekom (adsoyad, telefon, adres) VALUES (?,?,?)", tt_rows); conn.commit()
 
     if os.path.exists(MERNS_ZIP) and c.execute("SELECT count(*) FROM mernis").fetchone()[0] == 0:
         m_rows = []
         with zipfile.ZipFile(MERNS_ZIP) as z:
             for name in z.namelist():
                 if name.endswith("/"): continue
-                raw = z.read(name)
-                data = None
+                raw = z.read(name); data = None
                 for enc in ("utf-8", "utf-16", "iso-8859-9", "latin-1"):
                     try: data = raw.decode(enc); break
                     except: continue
@@ -121,21 +113,16 @@ def init_db():
                 for block in re.findall(r"\((.*?)\)", data, re.DOTALL):
                     nums = re.findall(r"\b(\d{11})\b", block)
                     if not nums: continue
-                    tc = nums[0]
-                    strs = re.findall(r"'([^']*)'", block)
+                    tc = nums[0]; strs = re.findall(r"'([^']*)'", block)
                     if len(strs) < 12: continue
-                    m_rows.append((
-                        tc, strs[0].strip(), strs[1].strip(), strs[2].strip(), strs[3].strip(),
-                        strs[4].strip(), strs[5].strip(), strs[6].strip(),
-                        strs[7].strip(), strs[8].strip(),
-                        strs[11].strip() if len(strs) > 11 else "",
-                        strs[12].strip() if len(strs) > 12 else "",
-                        strs[13].strip() if len(strs) > 13 else "",
-                        strs[14].strip() if len(strs) > 14 else ""
-                    ))
+                    m_rows.append((tc, strs[0].strip(), strs[1].strip(), strs[2].strip(), strs[3].strip(),
+                                   strs[4].strip(), strs[5].strip(), strs[6].strip(), strs[7].strip(), strs[8].strip(),
+                                   strs[11].strip() if len(strs) > 11 else "",
+                                   strs[12].strip() if len(strs) > 12 else "",
+                                   strs[13].strip() if len(strs) > 13 else "",
+                                   strs[14].strip() if len(strs) > 14 else ""))
                     if len(m_rows) >= 50000:
-                        c.executemany("INSERT OR IGNORE INTO mernis VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)", m_rows)
-                        m_rows = []
+                        c.executemany("INSERT OR IGNORE INTO mernis VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)", m_rows); m_rows = []
         if m_rows: c.executemany("INSERT OR IGNORE INTO mernis VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)", m_rows)
         conn.commit()
 
@@ -148,31 +135,24 @@ def init_db():
                     d = json.loads(z.read(name).decode("utf-8", errors="ignore"))
                     tc = str(d.get("TC_KIMLIK", "")).strip()
                     if not tc or tc in ("NULL", "<blank>"): continue
-                    tn_rows.append((
-                        tc, d.get("AD",""), d.get("SOYAD",""), d.get("UNVAN",""),
-                        d.get("ABONE_ANA_ADI",""), d.get("ABONE_BABA_ADI",""),
-                        d.get("ABONE_DOGUM_YERI",""), d.get("ABONE_DOGUM_TARIHI",""),
-                        d.get("ABONE_ADRES_TESIS_IL",""), d.get("ABONE_ADRES_TESIS_ILCE",""),
-                        d.get("ABONE_ADRES_TESIS_MAHALLE",""), d.get("ABONE_ADRES_TESIS_CADDE",""),
-                        d.get("HAT_NO",""), d.get("KULLANICI_ADI",""), d.get("ABONE_TARIFE",""),
-                        d.get("ENLEM",""), d.get("BOYLAM",""), d.get("HIZMET_NO",""), str(d.get("IsActive",""))
-                    ))
+                    tn_rows.append((tc, d.get("AD",""), d.get("SOYAD",""), d.get("UNVAN",""),
+                                    d.get("ABONE_ANA_ADI",""), d.get("ABONE_BABA_ADI",""),
+                                    d.get("ABONE_DOGUM_YERI",""), d.get("ABONE_DOGUM_TARIHI",""),
+                                    d.get("ABONE_ADRES_TESIS_IL",""), d.get("ABONE_ADRES_TESIS_ILCE",""),
+                                    d.get("ABONE_ADRES_TESIS_MAHALLE",""), d.get("ABONE_ADRES_TESIS_CADDE",""),
+                                    d.get("HAT_NO",""), d.get("KULLANICI_ADI",""), d.get("ABONE_TARIFE",""),
+                                    d.get("ENLEM",""), d.get("BOYLAM",""), d.get("HIZMET_NO",""), str(d.get("IsActive",""))))
                 except: continue
-        c.executemany("INSERT OR IGNORE INTO turknet VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", tn_rows)
-        conn.commit()
+        c.executemany("INSERT OR IGNORE INTO turknet VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", tn_rows); conn.commit()
     conn.close()
 
 if not os.path.exists(DB_PATH): init_db()
 threading.Thread(target=keep_alive, daemon=True).start()
 
 def query_db(sql, params=()):
-    conn = sqlite3.connect(DB_PATH)
-    conn.row_factory = sqlite3.Row
-    c = conn.cursor()
-    c.execute(sql, params)
-    rows = [dict(r) for r in c.fetchall()]
-    conn.close()
-    return rows
+    conn = sqlite3.connect(DB_PATH); conn.row_factory = sqlite3.Row
+    c = conn.cursor(); c.execute(sql, params)
+    rows = [dict(r) for r in c.fetchall()]; conn.close(); return rows
 
 def norm_gsm(g):
     g = re.sub(r"\D", "", g)
@@ -189,8 +169,7 @@ def find_tc_by_gsm(g):
     return None
 
 def find_gsms_by_tc(tc):
-    tc = re.sub(r"\D", "", tc)
-    gsms = set()
+    tc = re.sub(r"\D", "", tc); gsms = set()
     for r in query_db("SELECT gsm FROM gsm_tc WHERE tc=?", (tc,)): gsms.add(r["gsm"])
     for r in query_db("SELECT gsm FROM turknet WHERE tc=?", (tc,)):
         if r["gsm"]: gsms.add(norm_gsm(r["gsm"]))
@@ -202,13 +181,11 @@ def find_gsms_by_tc(tc):
                 if n: gsms.add(norm_gsm(n))
     return list(gsms)
 
-# ---------- DOĞRULAMA ----------
 def tc_valid(tc):
     tc = re.sub(r"\D", "", tc)
     if len(tc) != 11 or tc[0] == "0": return False
     digits = [int(d) for d in tc]
-    odd_sum = sum(digits[0:9:2])
-    even_sum = sum(digits[1:8:2])
+    odd_sum = sum(digits[0:9:2]); even_sum = sum(digits[1:8:2])
     if (odd_sum * 7 - even_sum) % 10 != digits[9]: return False
     if sum(digits[0:10]) % 10 != digits[10]: return False
     return True
@@ -260,10 +237,8 @@ def domain_yas(domain):
             try:
                 from datetime import datetime
                 dt = datetime.fromisoformat(date.replace("Z", "+00:00"))
-                yas = (datetime.now(dt.tzinfo) - dt).days // 365
-                return {"domain": domain, "kayit": date, "yas_yil": yas}
-            except:
-                return {"domain": domain, "kayit": date}
+                return {"domain": domain, "kayit": date, "yas_yil": (datetime.now(dt.tzinfo) - dt).days // 365}
+            except: return {"domain": domain, "kayit": date}
     return {"domain": domain, "kayit": "bulunamadı"}
 
 def email_breach(email):
@@ -279,8 +254,7 @@ def email_breach(email):
 def email_format(email):
     ok = bool(re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", email))
     domain = email.split("@")[-1] if ok else ""
-    mx = dns_lookup(domain, "MX") if ok else {"hata": "geçersiz email"}
-    return {"email": email, "format_gecerli": ok, "domain": domain, "mx": mx}
+    return {"email": email, "format_gecerli": ok, "domain": domain, "mx": dns_lookup(domain, "MX") if ok else {"hata": "geçersiz"}}
 
 def ssl_zincir(domain):
     try:
@@ -319,8 +293,7 @@ def sitemap_xml(domain):
 def technology(domain):
     try:
         r = requests.get(f"https://{domain}", timeout=15, headers={"User-Agent": "WROX-OSINT/1.0"})
-        t = r.text.lower()
-        teknolojiler = []
+        t = r.text.lower(); teknolojiler = []
         if "wp-content" in t or "wp-includes" in t: teknolojiler.append("WordPress")
         if "shopify" in t: teknolojiler.append("Shopify")
         if "cloudflare" in t or "cf-ray" in str(r.headers).lower(): teknolojiler.append("Cloudflare")
@@ -341,24 +314,17 @@ def social_meta(url):
         def meta(prop):
             m = re.search(r'<meta[^>]+(?:property|name)=["\']' + prop + r'["\'][^>]+content=["\'](.*?)["\']', r.text, re.I)
             return m.group(1) if m else ""
-        return {
-            "url": url,
-            "og_title": meta("og:title"),
-            "og_description": meta("og:description"),
-            "og_image": meta("og:image"),
-            "og_url": meta("og:url"),
-            "twitter_card": meta("twitter:card"),
-            "twitter_title": meta("twitter:title"),
-            "twitter_description": meta("twitter:description"),
-        }
+        return {"url": url, "og_title": meta("og:title"), "og_description": meta("og:description"),
+                "og_image": meta("og:image"), "og_url": meta("og:url"),
+                "twitter_card": meta("twitter:card"), "twitter_title": meta("twitter:title"),
+                "twitter_description": meta("twitter:description")}
     except Exception as e: return {"hata": str(e)}
 
 def wayback(domain):
     try:
         r = requests.get(f"http://web.archive.org/cdx/search/cdx?url={domain}/*&output=json&limit=5&collapse=urlkey", timeout=20)
         j = r.json()
-        sayisi = len(j) - 1 if len(j) > 0 else 0
-        return {"domain": domain, "snapshot_ornek": j[1:6] if len(j) > 1 else [], "bulunan": sayisi}
+        return {"domain": domain, "snapshot_ornek": j[1:6] if len(j) > 1 else [], "bulunan": len(j) - 1 if len(j) > 0 else 0}
     except Exception as e: return {"hata": str(e)}
 
 def reverse_whois(email):
@@ -402,13 +368,11 @@ def subdomains_crtsh(domain):
     try:
         r = requests.get(f"https://crt.sh/?q=%25.{domain}&output=json", timeout=25)
         if r.status_code != 200: return {"hata": f"crt.sh {r.status_code}"}
-        data = r.json()
-        subs = set()
+        data = r.json(); subs = set()
         for item in data:
             for name in item.get("name_value", "").split("\n"):
                 name = name.strip().lower()
-                if name.endswith(domain) and "*" not in name:
-                    subs.add(name)
+                if name.endswith(domain) and "*" not in name: subs.add(name)
         return {"domain": domain, "toplam": len(subs), "subdomain": sorted(list(subs))[:100]}
     except Exception as e: return {"hata": str(e)}
 
@@ -441,19 +405,16 @@ def photo_osint(file_bytes, filename):
             lat, lat_ref = gps.get("GPSLatitude"), gps.get("GPSLatitudeRef")
             lon, lon_ref = gps.get("GPSLongitude"), gps.get("GPSLongitudeRef")
             if lat and lon:
-                def to_dec(dms):
-                    return float(dms[0]) + float(dms[1])/60.0 + float(dms[2])/3600.0
+                def to_dec(dms): return float(dms[0]) + float(dms[1])/60.0 + float(dms[2])/3600.0
                 lat_v = to_dec(lat) * (-1 if lat_ref == "S" else 1)
                 lon_v = to_dec(lon) * (-1 if lon_ref == "W" else 1)
                 gps["lat"], gps["lon"] = round(lat_v, 6), round(lon_v, 6)
                 gps["maps"] = f"https://www.google.com/maps?q={lat_v},{lon_v}"
         out["exif"] = data or "yok"
         out["gps"] = gps or "yok"
-        out["ters_arama_linkleri"] = {
-            "google_lens": "https://lens.google.com/",
-            "yandex": "https://yandex.com/images/search?rpt=imageview",
-            "tineye": "https://tineye.com/",
-        }
+        out["ters_arama_linkleri"] = {"google_lens": "https://lens.google.com/",
+                                      "yandex": "https://yandex.com/images/search?rpt=imageview",
+                                      "tineye": "https://tineye.com/"}
         return out
     except Exception as e: return {"hata": str(e)}
 
@@ -500,8 +461,7 @@ def ep_turknet_tc(tc):
 
 @app.route("/gsmtc/<gsm>")
 def ep_gsmtc(gsm):
-    g = norm_gsm(gsm)
-    tc = find_tc_by_gsm(g)
+    g = norm_gsm(gsm); tc = find_tc_by_gsm(g)
     if tc:
         m_res = query_db("SELECT * FROM mernis WHERE tc=?", (tc,))
         tn_res = query_db("SELECT * FROM turknet WHERE tc=?", (tc,))
@@ -513,8 +473,7 @@ def ep_gsmtc(gsm):
 
 @app.route("/tcgsm/<tc>")
 def ep_tcgsm(tc):
-    tc = re.sub(r"\D", "", tc)
-    gsms = find_gsms_by_tc(tc)
+    tc = re.sub(r"\D", "", tc); gsms = find_gsms_by_tc(tc)
     if gsms: return jsonify({"durum": "ok", "sonuc": {"tc": tc, "gsm": gsms}})
     return jsonify({"hata": "Kayıt yok"}), 404
 
@@ -595,12 +554,10 @@ def ep_telekom_adsoyad():
     return jsonify({"hata": "Kayıt yok"}), 404
 
 @app.route("/tc-dogrula/<tc>")
-def ep_tc_dogrula(tc):
-    return jsonify({"tc": re.sub(r"\D", "", tc), "gecerli": tc_valid(tc)})
+def ep_tc_dogrula(tc): return jsonify({"tc": re.sub(r"\D", "", tc), "gecerli": tc_valid(tc)})
 
 @app.route("/iban-dogrula/<iban>")
-def ep_iban_dogrula(iban):
-    return jsonify({"iban": re.sub(r"\s+", "", iban).upper(), "gecerli": iban_valid(iban)})
+def ep_iban_dogrula(iban): return jsonify({"iban": re.sub(r"\s+", "", iban).upper(), "gecerli": iban_valid(iban)})
 
 @app.route("/plaka-il/<il>")
 def ep_plaka_il(il):
@@ -612,8 +569,7 @@ def ep_plaka_il(il):
 
 @app.route("/il-ilce/<il>")
 def ep_il_ilce(il):
-    il = il.strip().upper()
-    ilceler = set()
+    il = il.strip().upper(); ilceler = set()
     for r in query_db("SELECT DISTINCT ilce FROM mernis WHERE UPPER(il) = ?", (il,)):
         if r["ilce"]: ilceler.add(r["ilce"])
     for r in query_db("SELECT DISTINCT ilce FROM turknet WHERE UPPER(il) = ?", (il,)):
@@ -630,11 +586,9 @@ def ep_adres_coz():
     ilce = ""
     if bulunan_il:
         for m in re.finditer(r"([A-ZÇĞİÖŞÜa-zçğıöşü ]+?)\s*/\s*" + re.escape(bulunan_il), ust):
-            ilce = m.group(1).strip().split()[-1]
-            break
+            ilce = m.group(1).strip().split()[-1]; break
     return jsonify({"metin": metin, "il": bulunan_il, "ilce": ilce})
 
-# ---------- OSINT ENDPOINTLERİ ----------
 @app.route("/osint/ip/<ip>")
 def ep_osint_ip(ip): return jsonify({"durum": "ok", "sonuc": ip_info(ip)})
 
@@ -661,8 +615,7 @@ def ep_osint_email_format(email): return jsonify({"durum": "ok", "sonuc": email_
 
 @app.route("/osint/photo", methods=["POST"])
 def ep_osint_photo():
-    if "file" not in request.files:
-        return jsonify({"hata": "Dosya yok. 'file' alanına fotoğraf yükle."}), 400
+    if "file" not in request.files: return jsonify({"hata": "Dosya yok"}), 400
     f = request.files["file"]
     if f.filename == "": return jsonify({"hata": "Boş dosya"}), 400
     return jsonify({"durum": "ok", "sonuc": photo_osint(f.read(), f.filename)})
@@ -716,85 +669,60 @@ def ep_osint_rwhois(email): return jsonify({"durum": "ok", "sonuc": reverse_whoi
 def ep_osint_ip_bulk():
     data = request.json or {}
     ipler = data.get("ipler", [])
-    if not isinstance(ipler, list) or not ipler:
-        return jsonify({"hata": "ipler listesi gerekli"}), 400
-    sonuc = {}
-    for ip in ipler[:50]:
-        sonuc[ip] = ip_info(ip)
-    return jsonify({"durum": "ok", "toplam": len(sonuc), "sonuc": sonuc})
+    if not isinstance(ipler, list) or not ipler: return jsonify({"hata": "ipler listesi gerekli"}), 400
+    return jsonify({"durum": "ok", "toplam": len(ipler[:50]), "sonuc": {ip: ip_info(ip) for ip in ipler[:50]}})
 
 # ---------- TELEGRAM DM ----------
 @app.route("/telegram")
 def page_telegram():
-    return f"""<!DOCTYPE html>
+    html = """<!DOCTYPE html>
 <html lang="tr">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>WROX - Telegram</title>
 <style>
-*{{margin:0;padding:0;box-sizing:border-box;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif}}
-body{{background:#000;color:#fff;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:20px}}
-.box{{background:#0a0a0a;border:1px solid #1a1a1a;border-radius:20px;padding:32px;max-width:420px;width:100%;text-align:center}}
-.logo{{font-size:28px;font-weight:900;letter-spacing:5px;background:linear-gradient(90deg,#00d4ff,#a855f7,#ec4899);-webkit-background-clip:text;-webkit-text-fill-color:transparent;margin-bottom:6px}}
-.sub{{font-size:11px;color:#555;letter-spacing:2px;margin-bottom:26px}}
-.tg-btn{{display:flex;align-items:center;justify-content:center;gap:10px;width:100%;padding:16px;border-radius:14px;background:linear-gradient(135deg,#229ED9,#1c7fb0);color:#fff;text-decoration:none;font-weight:800;font-size:15px;margin-bottom:12px;transition:.2s;border:none;cursor:pointer}}
-.tg-btn:hover{{transform:translateY(-2px);box-shadow:0 10px 25px rgba(34,158,217,.4)}}
-.tg-btn .ic{{font-size:20px}}
-textarea,input{{width:100%;padding:12px;border-radius:10px;border:1px solid #222;background:#000;color:#fff;font-size:14px;outline:none;margin-bottom:10px;resize:vertical}}
-textarea:focus,input:focus{{border-color:#444}}
-.send-btn{{width:100%;padding:14px;border-radius:12px;border:none;background:#fff;color:#000;font-weight:800;font-size:14px;cursor:pointer}}
-.send-btn:active{{transform:scale(.98)}}
-.msg{{margin-top:12px;font-size:13px;color:#4ade80;min-height:18px}}
-.footer{{margin-top:20px;font-size:11px;color:#333}}
+*{margin:0;padding:0;box-sizing:border-box;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif}
+body{background:#000;color:#fff;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:20px}
+.box{background:#0a0a0a;border:1px solid #1a1a1a;border-radius:20px;padding:32px;max-width:420px;width:100%;text-align:center}
+.logo{font-size:28px;font-weight:900;letter-spacing:5px;background:linear-gradient(90deg,#00d4ff,#a855f7,#ec4899);-webkit-background-clip:text;-webkit-text-fill-color:transparent;margin-bottom:6px}
+.sub{font-size:11px;color:#555;letter-spacing:2px;margin-bottom:26px}
+.tg-btn{display:flex;align-items:center;justify-content:center;gap:10px;width:100%;padding:16px;border-radius:14px;background:linear-gradient(135deg,#229ED9,#1c7fb0);color:#fff;text-decoration:none;font-weight:800;font-size:15px;margin-bottom:12px;border:none;cursor:pointer}
+textarea,input{width:100%;padding:12px;border-radius:10px;border:1px solid #222;background:#000;color:#fff;font-size:14px;outline:none;margin-bottom:10px}
+.send-btn{width:100%;padding:14px;border-radius:12px;border:none;background:#fff;color:#000;font-weight:800;font-size:14px;cursor:pointer}
+.msg{margin-top:12px;font-size:13px;color:#4ade80;min-height:18px}
 </style>
 </head>
 <body>
 <div class="box">
   <div class="logo">WROX</div>
   <div class="sub">TELEGRAM İLETİŞİM</div>
-
-  <a class="tg-btn" href="https://t.me/{TELEGRAM_USERNAME}" target="_blank">
-    <span class="ic">✈️</span> @{TELEGRAM_USERNAME} ile DM Aç
-  </a>
-
+  <a class="tg-btn" href="https://t.me/TELEGRAM_USERNAME_BURAYA" target="_blank">✈️ DM Aç</a>
   <div style="margin-top:18px;text-align:left">
-    <div style="font-size:12px;color:#666;margin-bottom:8px">Veya mesajını buradan gönder (bota düşer):</div>
     <textarea id="mesaj" rows="3" placeholder="Mesajını yaz..."></textarea>
     <input id="isim" placeholder="Adın (opsiyonel)">
     <button class="send-btn" onclick="gonder()">Mesajı Gönder ➤</button>
     <div class="msg" id="msg"></div>
   </div>
-
-  <div class="footer">WROX © 2025</div>
 </div>
 <script>
-async function gonder() {{
+async function gonder() {
   const mesaj = document.getElementById("mesaj").value.trim();
   const isim = document.getElementById("isim").value.trim();
   const m = document.getElementById("msg");
-  if (!mesaj) {{ m.style.color = "#f55"; m.textContent = "Mesaj boş"; return; }}
-  m.style.color = "#4ade80"; m.textContent = "⏳ Gönderiliyor...";
-  try {{
-    const r = await fetch("/api/telegram-gonder", {{
-      method: "POST",
-      headers: {{"Content-Type": "application/json"}},
-      body: JSON.stringify({{ mesaj, isim }})
-    }});
-    const d = await r.json();
-    if (d.durum === "ok") {{
-      m.style.color = "#4ade80"; m.textContent = "✅ Gönderildi!";
-      document.getElementById("mesaj").value = "";
-    }} else {{
-      m.style.color = "#f55"; m.textContent = "❌ " + (d.hata || "Hata");
-    }}
-  }} catch (e) {{
-    m.style.color = "#f55"; m.textContent = "❌ " + e.message;
-  }}
-}}
+  if (!mesaj) { m.textContent = "Mesaj boş"; return; }
+  m.textContent = "⏳ Gönderiliyor...";
+  const r = await fetch("/api/telegram-gonder", {
+    method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({mesaj, isim})
+  });
+  const d = await r.json();
+  m.textContent = d.durum === "ok" ? "✅ Gönderildi!" : "❌ " + d.hata;
+}
 </script>
 </body>
 </html>"""
+    return html.replace("TELEGRAM_USERNAME_BURAYA", TELEGRAM_USERNAME)
 
 @app.route("/api/telegram-gonder", methods=["POST"])
 def ep_tg_gonder():
@@ -805,25 +733,18 @@ def ep_tg_gonder():
     ip = request.headers.get("X-Forwarded-For", request.remote_addr).split(",")[0].strip()
     text = f"📩 <b>Yeni Mesaj</b>\n\n👤 <b>İsim:</b> {isim or 'Bilinmiyor'}\n🌐 <b>IP:</b> <code>{ip}</code>\n\n💬 {mesaj}"
     try:
-        r = requests.post(
-            f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage",
-            json={"chat_id": ADMIN_CHAT_ID, "text": text, "parse_mode": "HTML"},
-            timeout=15
-        )
+        r = requests.post(f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage",
+                          json={"chat_id": ADMIN_CHAT_ID, "text": text, "parse_mode": "HTML"}, timeout=15)
         j = r.json()
-        if j.get("ok"):
-            return jsonify({"durum": "ok", "mesaj": "Telegram'a gönderildi"})
+        if j.get("ok"): return jsonify({"durum": "ok", "mesaj": "Telegram'a gönderildi"})
         return jsonify({"hata": j.get("description", "Telegram hatası")}), 500
-    except Exception as e:
-        return jsonify({"hata": str(e)}), 500
+    except Exception as e: return jsonify({"hata": str(e)}), 500
 
-# ---------- GENEL ----------
 @app.route("/stats")
 def ep_stats():
     conn = sqlite3.connect(DB_PATH); c = conn.cursor()
     stats = {tbl: c.execute(f"SELECT count(*) FROM {tbl}").fetchone()[0] for tbl in ["plaka", "tc", "gsm_tc", "telekom", "mernis", "turknet"]}
-    conn.close()
-    return jsonify(stats)
+    conn.close(); return jsonify(stats)
 
 @app.route("/health")
 def ep_health(): return jsonify({"durum": "ok", "mesaj": "WROX API çalışıyor"})
@@ -834,200 +755,9 @@ def ep_ip():
     if "," in ip: ip = ip.split(",")[0].strip()
     return jsonify({"durum": "ok", "ip": ip, "user_agent": request.headers.get("User-Agent", "")})
 
-@app.route("/docs")
-def api_docs():
-    conn = sqlite3.connect(DB_PATH); c = conn.cursor()
-    try:
-        stats = {tbl: c.execute(f"SELECT count(*) FROM {tbl}").fetchone()[0] for tbl in ["plaka", "tc", "gsm_tc", "telekom", "mernis", "turknet"]}
-    except: stats = {}
-    conn.close()
-
-    def stat_card(name, count):
-        return f'<div class="stat"><b>{count:,}</b><small>{name}</small></div>'
-
-    def card(title, desc, endpoint, full_url, inputs, btn_call, is_file=False):
-        if is_file:
-            inp_html = '<input type="file" id="fileIn" accept="image/*">'
-            btn_call = "testPhoto()"
-        else:
-            inp_html = "".join([f'<input id="{i[0]}" placeholder="{i[1]}" value="{i[2]}">' for i in inputs])
-        return f'''
-        <div class="card">
-          <h2>{title}</h2>
-          <div class="desc">{desc}</div>
-          <div class="url-box">
-            <span class="ep">{endpoint}</span>
-            <a class="full-url" href="{full_url}" target="_blank">{full_url}</a>
-          </div>
-          <div class="test-box">{inp_html}<button onclick="{btn_call}">Test Et</button></div>
-          <div class="res-box"></div>
-        </div>'''
-
-    cards = ""
-    cards += card("🔍 TC Sorgu", "TC ile birleşik tüm kayıtlar.", "GET /tc/&lt;TC&gt;", "https://wrox-api.onrender.com/tc/18445070762", [("tcIn","TC","18445070762")], "test('/tc/'+tcIn.value)")
-    cards += card("👤 Ad Soyad + İl/İlçe", "Filtreli arama.", "GET /adsoyad?ad=&amp;il=", "https://wrox-api.onrender.com/adsoyad?ad=ahmet&il=adana", [("adIn","Ad","ahmet"),("soyadIn","Soyad","aydoğdu"),("ilIn","İl","adana")], "test('/adsoyad?ad='+encodeURIComponent(adIn.value)+'&soyad='+encodeURIComponent(soyadIn.value)+'&il='+encodeURIComponent(ilIn.value))")
-    cards += card("🚗 Plaka", "Plaka sorgu.", "GET /plaka/&lt;PLAKA&gt;", "https://wrox-api.onrender.com/plaka/34KG4978", [("plakaIn","Plaka","34KG4978")], "test('/plaka/'+plakaIn.value)")
-    cards += card("📱 GSM → TC", "Telefondan TC.", "GET /gsmtc/&lt;GSM&gt;", "https://wrox-api.onrender.com/gsmtc/5327151653", [("gsmIn","GSM","5327151653")], "test('/gsmtc/'+gsmIn.value)")
-    cards += card("📞 TC → GSM", "TC'den GSM.", "GET /tcgsm/&lt;TC&gt;", "https://wrox-api.onrender.com/tcgsm/18445070762", [("tcgsmIn","TC","18445070762")], "test('/tcgsm/'+tcgsmIn.value)")
-    cards += card("📂 2015 Mernis", "Mernis kaydı.", "GET /2015mernis/tc/&lt;TC&gt;", "https://wrox-api.onrender.com/2015mernis/tc/18445070762", [("mIn","TC","18445070762")], "test('/2015mernis/tc/'+mIn.value)")
-    cards += card("🌐 TürkNet", "TürkNet kaydı.", "GET /turknet/tc/&lt;TC&gt;", "https://wrox-api.onrender.com/turknet/tc/10003416746", [("tnIn","TC","10003416746")], "test('/turknet/tc/'+tnIn.value)")
-    cards += card("✅ TC Doğrula", "TC doğrulama.", "GET /tc-dogrula/&lt;TC&gt;", "https://wrox-api.onrender.com/tc-dogrula/18445070762", [("tcdIn","TC","18445070762")], "test('/tc-dogrula/'+tcdIn.value)")
-    cards += card("✅ IBAN Doğrula", "IBAN doğrulama.", "GET /iban-dogrula/&lt;IBAN&gt;", "https://wrox-api.onrender.com/iban-dogrula/TR330006100519786457841326", [("ibanIn","IBAN","TR330006100519786457841326")], "test('/iban-dogrula/'+ibanIn.value)")
-    cards += card("🚗 Plaka İl", "İl koduna göre plakalar.", "GET /plaka-il/&lt;il&gt;", "https://wrox-api.onrender.com/plaka-il/34", [("ilIn2","İl Kodu","34")], "test('/plaka-il/'+ilIn2.value)")
-    cards += card("📍 İl-İlçe", "İldeki ilçeler.", "GET /il-ilce/&lt;il&gt;", "https://wrox-api.onrender.com/il-ilce/ADANA", [("ilceIn","İl","ADANA")], "test('/il-ilce/'+ilceIn.value)")
-    cards += card("🔎 Adres Çöz", "Serbest adresten il/ilçe.", "GET /adres-coz?metin=", "https://wrox-api.onrender.com/adres-coz?metin=Kadıköy/İSTANBUL", [("adresIn","Adres","Kadıköy/İSTANBUL")], "test('/adres-coz?metin='+encodeURIComponent(adresIn.value))")
-    cards += card("🌍 OSINT IP", "IP konum/sağlayıcı.", "GET /osint/ip/&lt;IP&gt;", "https://wrox-api.onrender.com/osint/ip/8.8.8.8", [("ipIn","IP","8.8.8.8")], "test('/osint/ip/'+ipIn.value)")
-    cards += card("🔎 OSINT DNS", "DNS kaydı.", "GET /osint/dns/&lt;domain&gt;", "https://wrox-api.onrender.com/osint/dns/google.com", [("dIn","Domain","google.com")], "test('/osint/dns/'+dIn.value)")
-    cards += card("🔎 OSINT DNS Full", "A/AAAA/MX/TXT/NS/SOA.", "GET /osint/dns-full/&lt;domain&gt;", "https://wrox-api.onrender.com/osint/dns-full/google.com", [("dfIn","Domain","google.com")], "test('/osint/dns-full/'+dfIn.value)")
-    cards += card("📄 OSINT Whois", "Domain kayıt bilgisi.", "GET /osint/whois/&lt;domain&gt;", "https://wrox-api.onrender.com/osint/whois/google.com", [("wIn","Domain","google.com")], "test('/osint/whois/'+wIn.value)")
-    cards += card("⏳ Domain Yaşı", "Domain yaşı (RDAP).", "GET /osint/domain-yas/&lt;domain&gt;", "https://wrox-api.onrender.com/osint/domain-yas/google.com", [("dyIn","Domain","google.com")], "test('/osint/domain-yas/'+dyIn.value)")
-    cards += card("📧 E-posta Sızıntı", "HIBP breach.", "GET /osint/email/&lt;email&gt;", "https://wrox-api.onrender.com/osint/email/test@example.com", [("eIn","E-posta","test@example.com")], "test('/osint/email/'+eIn.value)")
-    cards += card("📧 E-posta Format", "Format + MX kontrol.", "GET /osint/email-format/&lt;email&gt;", "https://wrox-api.onrender.com/osint/email-format/test@example.com", [("efIn","E-posta","test@example.com")], "test('/osint/email-format/'+efIn.value)")
-    cards += card("📸 Fotoğraf OSINT", "EXIF + GPS + ters arama linkleri.", "POST /osint/photo", "https://wrox-api.onrender.com/osint/photo", [], "testPhoto()", is_file=True)
-    cards += card("📞 GSM Operatör", "Numara operatörü.", "GET /osint/gsm-tasiyici/&lt;GSM&gt;", "https://wrox-api.onrender.com/osint/gsm-tasiyici/5327151653", [("gsmOpIn","GSM","5327151653")], "test('/osint/gsm-tasiyici/'+gsmOpIn.value)")
-    cards += card("🌐 URL Bilgi", "Title/desc/favicon.", "GET /osint/url?u=", "https://wrox-api.onrender.com/osint/url?u=google.com", [("urlIn","URL","google.com")], "test('/osint/url?u='+encodeURIComponent(urlIn.value))")
-    cards += card("🔐 SSL Zincir", "SSL sertifika detayları.", "GET /osint/cert/&lt;domain&gt;", "https://wrox-api.onrender.com/osint/cert/google.com", [("certIn","Domain","google.com")], "test('/osint/cert/'+certIn.value)")
-    cards += card("🧭 Subdomain", "CRT.sh subdomain.", "GET /osint/subdomain/&lt;domain&gt;", "https://wrox-api.onrender.com/osint/subdomain/google.com", [("subIn","Domain","google.com")], "test('/osint/subdomain/'+subIn.value)")
-    cards += card("📧 Domain Breach", "HIBP domain sızıntı.", "GET /osint/domain-breach/&lt;domain&gt;", "https://wrox-api.onrender.com/osint/domain-breach/adobe.com", [("dbIn","Domain","adobe.com")], "test('/osint/domain-breach/'+dbIn.value)")
-    cards += card("🛡 AbuseIPDB", "IP abuse (key gerekir).", "GET /osint/abuse/&lt;ip&gt;", "https://wrox-api.onrender.com/osint/abuse/8.8.8.8", [("abIn","IP","8.8.8.8")], "test('/osint/abuse/'+abIn.value)")
-    cards += card("🛠 HTTP Metot", "OPTIONS metotları.", "GET /osint/http-metot/&lt;url&gt;", "https://wrox-api.onrender.com/osint/http-metot/google.com", [("hmIn","URL","google.com")], "test('/osint/http-metot/'+hmIn.value)")
-    cards += card("🤖 Robots.txt", "robots.txt içeriği.", "GET /osint/robots/&lt;domain&gt;", "https://wrox-api.onrender.com/osint/robots/google.com", [("robIn","Domain","google.com")], "test('/osint/robots/'+robIn.value)")
-    cards += card("🗺 Sitemap.xml", "Sitemap URL listesi.", "GET /osint/sitemap/&lt;domain&gt;", "https://wrox-api.onrender.com/osint/sitemap/google.com", [("smIn","Domain","google.com")], "test('/osint/sitemap/'+smIn.value)")
-    cards += card("🧠 Teknoloji Tespiti", "WordPress/Shopify/Cloudflare.", "GET /osint/technology/&lt;domain&gt;", "https://wrox-api.onrender.com/osint/technology/google.com", [("techIn","Domain","google.com")], "test('/osint/technology/'+techIn.value)")
-    cards += card("🔗 Social Meta", "OpenGraph / Twitter Card.", "GET /osint/social-meta?url=", "https://wrox-api.onrender.com/osint/social-meta?url=google.com", [("socialIn","URL","google.com")], "test('/osint/social-meta?url='+encodeURIComponent(socialIn.value))")
-    cards += card("🕰 Wayback", "Wayback Machine snapshot.", "GET /osint/wayback/&lt;domain&gt;", "https://wrox-api.onrender.com/osint/wayback/google.com", [("wbIn","Domain","google.com")], "test('/osint/wayback/'+wbIn.value)")
-    cards += card("🔁 Reverse Whois", "E-posta ile domain arama.", "GET /osint/reverse-whois/&lt;email&gt;", "https://wrox-api.onrender.com/osint/reverse-whois/test@example.com", [("rwIn","E-posta","test@example.com")], "test('/osint/reverse-whois/'+rwIn.value)")
-    cards += card("✈️ Telegram DM", "Mesaj gönder veya @exercan'a DM aç.", "GET /telegram", "https://wrox-api.onrender.com/telegram", [], "location.href='/telegram'")
-    cards += card("📊 Stats", "Kayıt sayıları.", "GET /stats", "https://wrox-api.onrender.com/stats", [], "test('/stats')")
-    cards += card("❤️ Health", "API sağlık.", "GET /health", "https://wrox-api.onrender.com/health", [], "test('/health')")
-
-    codes = f'''
-    <div class="code-card">
-      <div class="code-head"><h3>🐍 Python requests Örneği</h3><button class="copy-btn" onclick="copyCode(this)">Kopyala</button></div>
-<pre>import requests
-BASE = "https://wrox-api.onrender.com"
-
-print(requests.get(f"{{BASE}}/tc/18445070762").json())
-print(requests.get(f"{{BASE}}/osint/dns-full/google.com").json())
-print(requests.post(f"{{BASE}}/api/telegram-gonder", json={{"mesaj":"Merhaba", "isim":"Ahmet"}}).json())</pre>
-    </div>
-    <div class="code-card">
-      <div class="code-head"><h3>💻 cURL Örnekleri</h3><button class="copy-btn" onclick="copyCode(this)">Kopyala</button></div>
-<pre>curl "https://wrox-api.onrender.com/tc/18445070762"
-curl "https://wrox-api.onrender.com/osint/domain-yas/google.com"
-curl -X POST "https://wrox-api.onrender.com/api/telegram-gonder" -H "Content-Type: application/json" -d '{{"mesaj":"Merhaba","isim":"Ahmet"}}'</pre>
-    </div>
-    <div class="code-card">
-      <div class="code-head"><h3>🤖 Telegram Bot Örneği</h3><button class="copy-btn" onclick="copyCode(this)">Kopyala</button></div>
-<pre>import requests
-from telegram import Update
-from telegram.ext import Application, CommandHandler, ContextTypes
-
-API = "https://wrox-api.onrender.com"
-TOKEN = "BOT_TOKEN_BURAYA"
-
-async def tc_sorgu(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
-    tc = update.message.text.strip()
-    r = requests.get(f"{{API}}/tc/{{tc}}", timeout=20).json()
-    await update.message.reply_text(str(r)[:4000])
-
-app = Application.builder().token(TOKEN).build()
-app.add_handler(CommandHandler("tc", tc_sorgu))
-app.run_polling()</pre>
-    </div>'''
-
-    return f"""<!DOCTYPE html>
-<html lang="tr">
-<head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>WROX API - Dokümantasyon & OSINT</title>
-<style>
-*{{margin:0;padding:0;box-sizing:border-box;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif}}
-body{{background:#000;color:#fff;line-height:1.6}}
-.top{{position:sticky;top:0;background:#0a0a0a;border-bottom:1px solid #1a1a1a;padding:16px 20px;display:flex;justify-content:space-between;align-items:center;z-index:10}}
-.top h1{{font-size:18px;letter-spacing:3px;font-weight:800}}
-.top span{{font-size:11px;color:#666;background:#111;padding:4px 10px;border-radius:6px;border:1px solid #222}}
-.wrap{{max-width:900px;margin:0 auto;padding:24px 16px 60px}}
-.stats{{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin-bottom:28px}}
-.stat{{background:#0a0a0a;border:1px solid #1a1a1a;border-radius:12px;padding:14px;text-align:center}}
-.stat b{{display:block;font-size:20px;color:#fff}}
-.stat small{{font-size:10px;color:#555;letter-spacing:1px;text-transform:uppercase}}
-.card{{background:#0a0a0a;border:1px solid #1a1a1a;border-radius:14px;padding:20px;margin-bottom:16px}}
-.card h2{{font-size:15px;margin-bottom:6px;color:#fff}}
-.desc{{font-size:13px;color:#888;margin-bottom:12px}}
-.url-box{{display:flex;gap:8px;align-items:center;margin-bottom:10px;flex-wrap:wrap}}
-.ep{{display:inline-block;background:#111;border:1px solid #222;color:#4ade80;font-family:monospace;font-size:12px;padding:6px 10px;border-radius:6px;word-break:break-all}}
-.full-url{{display:block;color:#60a5fa;font-family:monospace;font-size:11px;text-decoration:none;margin-top:4px;word-break:break-all}}
-.full-url:hover{{text-decoration:underline}}
-.test-box{{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}}
-.test-box input{{flex:1;min-width:160px;padding:10px 12px;border-radius:8px;border:1px solid #222;background:#000;color:#fff;font-size:13px;outline:none}}
-.test-box input[type=file]{{padding:8px}}
-.test-box button{{padding:10px 16px;border-radius:8px;border:none;background:#fff;color:#000;font-weight:700;font-size:13px;cursor:pointer}}
-.test-box button:active{{transform:scale(.97)}}
-.res-box{{margin-top:10px;padding:12px;border-radius:8px;background:#000;border:1px solid #1a1a1a;font-family:monospace;font-size:11px;color:#aaa;white-space:pre-wrap;word-break:break-word;max-height:220px;overflow:auto;display:none}}
-.res-box.show{{display:block}}
-.code-card{{background:#0a0a0a;border:1px solid #1a1a1a;border-radius:14px;padding:16px;margin-bottom:14px}}
-.code-head{{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}}
-.code-head h3{{font-size:14px;font-weight:700}}
-.copy-btn{{background:#161616;border:1px solid #2a2a2a;color:#aaa;font-size:11px;padding:5px 12px;border-radius:6px;cursor:pointer}}
-pre{{background:#000;border:1px solid #1a1a1a;border-radius:10px;padding:14px;font-family:monospace;font-size:11px;color:#bbb;overflow-x:auto;white-space:pre-wrap;word-break:break-word;max-height:300px}}
-</style>
-</head>
-<body>
-<div class="top"><h1>WROX API</h1><span>DOKÜMANTASYON & OSINT</span></div>
-<div class="wrap">
-  <div class="stats">
-    {stat_card("Plaka", stats.get("plaka",0))}
-    {stat_card("TC Bilgi", stats.get("tc",0))}
-    {stat_card("GSM → TC", stats.get("gsm_tc",0))}
-    {stat_card("2015 Mernis", stats.get("mernis",0))}
-    {stat_card("TürkNet", stats.get("turknet",0))}
-    {stat_card("Telekom", stats.get("telekom",0))}
-  </div>
-  {cards}
-  {codes}
-</div>
-<script>
-async function test(path) {{
-  const box = event.target.closest(".card").querySelector(".res-box");
-  box.classList.add("show");
-  box.textContent = "⏳ Sorgulanıyor...";
-  try {{
-    const res = await fetch(path);
-    box.textContent = JSON.stringify(await res.json(), null, 2);
-  }} catch (e) {{ box.textContent = "❌ " + e.message; }}
-}}
-
-async function testPhoto() {{
-  const card = event.target.closest(".card");
-  const box = card.querySelector(".res-box");
-  const fileIn = document.getElementById("fileIn");
-  if (!fileIn || !fileIn.files.length) return alert("Fotoğraf seç");
-  box.classList.add("show");
-  box.textContent = "⏳ Analiz ediliyor...";
-  const fd = new FormData();
-  fd.append("file", fileIn.files[0]);
-  try {{
-    const res = await fetch("/osint/photo", {{ method: "POST", body: fd }});
-    box.textContent = JSON.stringify(await res.json(), null, 2);
-  }} catch (e) {{ box.textContent = "❌ " + e.message; }}
-}}
-
-function copyCode(btn) {{
-  const pre = btn.closest(".code-card").querySelector("pre");
-  navigator.clipboard.writeText(pre.innerText).then(() => {{
-    btn.textContent = "Kopyalandı ✓";
-    setTimeout(() => btn.textContent = "Kopyala", 1500);
-  }});
-}}
-</script>
-</body>
-</html>"""
-
 @app.route("/")
 def home():
-    return "<body style='background:#000;color:#fff;font-family:sans-serif;padding:40px'><h1>WROX API</h1><p><a href='/docs' style='color:#4ade80'>/docs</a> | <a href='/telegram' style='color:#229ED9'>/telegram</a></p></body>"
+    return "<body style='background:#000;color:#fff;font-family:sans-serif;padding:40px'><h1>WROX API</h1><p><a href='/telegram' style='color:#4ade80'>/telegram</a> | <a href='/stats' style='color:#4ade80'>/stats</a></p></body>"
 
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 8080)))
