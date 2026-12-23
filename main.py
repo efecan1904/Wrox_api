@@ -23,6 +23,16 @@ def keep_alive():
             print(f"[KEEP-ALIVE] Hata: {e}")
         time.sleep(300)
 
+def read_file_smart(path):
+    with open(path, "rb") as f:
+        raw = f.read()
+    for enc in ("utf-8", "utf-8-sig", "iso-8859-9", "latin-1", "utf-16"):
+        try:
+            return raw.decode(enc)
+        except Exception:
+            continue
+    return raw.decode("utf-8", errors="ignore")
+
 def init_db():
     conn = sqlite3.connect(DB_PATH)
     c = conn.cursor()
@@ -55,54 +65,57 @@ def init_db():
     if os.path.exists(PLAKA_FILE) and c.execute("SELECT count(*) FROM plaka").fetchone()[0] == 0:
         pat = re.compile(r"VALUES\s*\(\s*\d+\s*,\s*'([^']*)'\s*,\s*'([^']*)'")
         rows = []
-        with open(PLAKA_FILE, encoding="utf-8", errors="ignore") as f:
-            for line in f:
-                m = pat.search(line)
-                if m: rows.append((m.group(1).strip().upper(), m.group(2).strip()))
+        for line in read_file_smart(PLAKA_FILE).splitlines():
+            m = pat.search(line)
+            if m: rows.append((m.group(1).strip().upper(), m.group(2).strip()))
         c.executemany("INSERT OR IGNORE INTO plaka VALUES (?,?)", rows)
         conn.commit()
+        print(f"[API] Plaka: {len(rows)}")
 
     # 2. TC BİLGİ
     if os.path.exists(TC_FILE) and c.execute("SELECT count(*) FROM tc").fetchone()[0] == 0:
         tc_rows, gsm_rows = [], []
-        with open(TC_FILE, encoding="utf-8", errors="ignore") as f:
-            for line in f:
-                line = line.strip()
-                if not line or not line[0].isdigit(): continue
-                tc = line[:11]
-                if not tc.isdigit(): continue
-                rest = line[11:].strip()
-                nums = re.findall(r"\b5\d{9}\b", rest)
-                first_idx = rest.find(nums[0]) if nums else len(rest)
-                adsoyad = rest[:first_idx].strip()
-                adres = rest[first_idx:]
-                for n in nums: adres = adres.replace(n, "", 1)
-                adres = re.sub(r"\s+", " ", adres).strip()
-                tc_rows.append((tc, adsoyad, adres))
-                for n in nums: gsm_rows.append((n, tc))
+        for line in read_file_smart(TC_FILE).splitlines():
+            line = line.strip()
+            if not line or not line[0].isdigit(): continue
+            tc = line[:11]
+            if not tc.isdigit(): continue
+            rest = line[11:].strip()
+            nums = re.findall(r"\b5\d{9}\b", rest)
+            first_idx = rest.find(nums[0]) if nums else len(rest)
+            adsoyad = rest[:first_idx].strip()
+            adres = rest[first_idx:]
+            for n in nums: adres = adres.replace(n, "", 1)
+            adres = re.sub(r"\s+", " ", adres).strip()
+            tc_rows.append((tc, adsoyad, adres))
+            for n in nums: gsm_rows.append((n, tc))
         c.executemany("INSERT OR IGNORE INTO tc VALUES (?,?,?)", tc_rows)
         c.executemany("INSERT OR IGNORE INTO gsm_tc VALUES (?,?)", gsm_rows)
         conn.commit()
+        print(f"[API] TC: {len(tc_rows)}")
 
-    # 3. TELEKOM
+    # 3. TELEKOM (Boşluklu / 0'lı numara desteği)
     if os.path.exists(TELEKOM_FILE) and c.execute("SELECT count(*) FROM telekom").fetchone()[0] == 0:
         tt_rows = []
-        with open(TELEKOM_FILE, encoding="utf-8", errors="ignore") as f:
-            for line in f:
-                line = line.strip()
-                if not line or line.startswith("Türk Telekom"): continue
-                nums = re.findall(r"\b(?:0?5\d{9})\b", line)
-                if not nums: continue
-                idx = line.find(nums[0])
-                adsoyad = line[:idx].strip()
-                adres = line[idx+len(nums[0]):].strip()
-                for n in nums[1:]: adres = adres.replace(n, "", 1).strip()
-                adres = re.sub(r"\s+", " ", adres)
-                tt_rows.append((adsoyad, ",".join(nums), adres))
+        for line in read_file_smart(TELEKOM_FILE).splitlines():
+            line = line.strip()
+            if not line or "telekom" in line.lower(): continue
+            nums = re.findall(r"\b(?:0?5\d{2}[\s-]?\d{3}[\s-]?\d{2}[\s-]?\d{2})\b", line)
+            if not nums: continue
+            clean_nums = [re.sub(r"\D", "", n) for n in nums]
+            idx = line.find(nums[0])
+            adsoyad = line[:idx].strip()
+            if not adsoyad: continue
+            adres = line[idx + len(nums[0]):].strip()
+            for n in nums[1:]:
+                adres = adres.replace(n, "", 1).strip()
+            adres = re.sub(r"\s+", " ", adres)
+            tt_rows.append((adsoyad, ",".join(clean_nums), adres))
         c.executemany("INSERT INTO telekom (adsoyad, telefon, adres) VALUES (?,?,?)", tt_rows)
         conn.commit()
+        print(f"[API] Telekom: {len(tt_rows)}")
 
-    # 4. 2015 MERNIS (ZIP içinden)
+    # 4. 2015 MERNIS (ZIP içinden, her kodlamayı dener)
     if os.path.exists(MERNS_ZIP) and c.execute("SELECT count(*) FROM mernis").fetchone()[0] == 0:
         pat_m = re.compile(
             r"\(\s*\d+\s*,\s*'(\d{11})'\s*,\s*'([^']*)'\s*,\s*'([^']*)'\s*,\s*'([^']*)'\s*,\s*'([^']*)'\s*,\s*'([^']*)'\s*,\s*'([^']*)'\s*,\s*'([^']*)'\s*,\s*'([^']*)'\s*,\s*'([^']*)'\s*,\s*'[^']*'\s*,\s*'[^']*'\s*,\s*'([^']*)'\s*,\s*'([^']*)'\s*,\s*'([^']*)'\s*,\s*'([^']*)'",
@@ -111,8 +124,16 @@ def init_db():
         m_rows = []
         with zipfile.ZipFile(MERNS_ZIP) as z:
             for name in z.namelist():
-                if not name.lower().endswith(".txt"): continue
-                data = z.read(name).decode("utf-8", errors="ignore")
+                if name.endswith("/"): continue
+                raw = z.read(name)
+                data = None
+                for enc in ("utf-8", "utf-16", "iso-8859-9", "latin-1"):
+                    try:
+                        data = raw.decode(enc)
+                        break
+                    except Exception:
+                        continue
+                if not data: continue
                 for m in pat_m.finditer(data):
                     m_rows.append(m.groups())
                     if len(m_rows) >= 50000:
@@ -120,13 +141,14 @@ def init_db():
                         m_rows = []
         if m_rows: c.executemany("INSERT OR IGNORE INTO mernis VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)", m_rows)
         conn.commit()
+        print(f"[API] 2015 Mernis: {c.execute('SELECT count(*) FROM mernis').fetchone()[0]}")
 
-    # 5. TURKNET (ZIP içinden)
+    # 5. TURKNET (ZIP içindeki JSON'lar)
     if os.path.exists(TURKNET_ZIP) and c.execute("SELECT count(*) FROM turknet").fetchone()[0] == 0:
         tn_rows = []
         with zipfile.ZipFile(TURKNET_ZIP) as z:
             for name in z.namelist():
-                if not name.endswith(".json"): continue
+                if not name.lower().endswith(".json"): continue
                 try:
                     data = json.loads(z.read(name).decode("utf-8", errors="ignore"))
                     tc = str(data.get("TC_KIMLIK", "")).strip()
@@ -145,6 +167,7 @@ def init_db():
                     continue
         c.executemany("INSERT OR IGNORE INTO turknet VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", tn_rows)
         conn.commit()
+        print(f"[API] TürkNet: {len(tn_rows)}")
     conn.close()
 
 if os.path.exists(DB_PATH): os.remove(DB_PATH)
@@ -286,7 +309,6 @@ def ep_stats():
     conn.close()
     return jsonify(stats)
 
-# ---------- DOKÜMANTASYON PANELİ (/docs) ----------
 @app.route("/docs")
 def api_docs():
     conn = sqlite3.connect(DB_PATH); c = conn.cursor()
@@ -333,7 +355,6 @@ summary{{cursor:pointer;font-weight:700;font-size:14px;color:#fff}}
 <body>
 <div class="top"><h1>WROX API</h1><span>DOKÜMANTASYON & TEST</span></div>
 <div class="wrap">
-
   <div class="stats">
     <div class="stat"><b>{stats.get("plaka",0):,}</b><small>Plaka</small></div>
     <div class="stat"><b>{stats.get("tc",0):,}</b><small>TC Bilgi</small></div>
@@ -347,10 +368,7 @@ summary{{cursor:pointer;font-weight:700;font-size:14px;color:#fff}}
     <h2>🔍 TC Sorgu (Birleşik)</h2>
     <div class="desc">TC ile Mernis, TürkNet, TC Bilgi ve GSM bilgilerini tek seferde getirir.</div>
     <div class="ep">GET /tc/&lt;TC&gt;</div>
-    <div class="test-box">
-      <input id="tcIn" placeholder="TC" value="18445070762">
-      <button onclick="test('/tc/'+tcIn.value)">Test Et</button>
-    </div>
+    <div class="test-box"><input id="tcIn" value="18445070762"><button onclick="test('/tc/'+tcIn.value)">Test Et</button></div>
     <div class="res-box"></div>
   </div>
 
@@ -359,9 +377,7 @@ summary{{cursor:pointer;font-weight:700;font-size:14px;color:#fff}}
     <div class="desc">2015mernis, tc ve turknet kaynaklarında ad, soyad, il ve ilçe filtreli arama yapar.</div>
     <div class="ep">GET /adsoyad?ad=&amp;soyad=&amp;il=&amp;ilce=</div>
     <div class="test-box">
-      <input id="adIn" placeholder="Ad" value="ahmet">
-      <input id="soyadIn" placeholder="Soyad" value="aydoğdu">
-      <input id="ilIn" placeholder="İl" value="adana">
+      <input id="adIn" value="ahmet"><input id="soyadIn" value="aydoğdu"><input id="ilIn" value="adana">
       <button onclick="test('/adsoyad?ad='+encodeURIComponent(adIn.value)+'&soyad='+encodeURIComponent(soyadIn.value)+'&il='+encodeURIComponent(ilIn.value))">Test Et</button>
     </div>
     <div class="res-box"></div>
@@ -371,10 +387,7 @@ summary{{cursor:pointer;font-weight:700;font-size:14px;color:#fff}}
     <h2>🚗 Plaka Sorgu</h2>
     <div class="desc">Plaka kodundan araç/kişi bilgisini getirir.</div>
     <div class="ep">GET /plaka/&lt;PLAKA&gt;</div>
-    <div class="test-box">
-      <input id="plakaIn" placeholder="Plaka" value="34KG4978">
-      <button onclick="test('/plaka/'+plakaIn.value)">Test Et</button>
-    </div>
+    <div class="test-box"><input id="plakaIn" value="34KG4978"><button onclick="test('/plaka/'+plakaIn.value)">Test Et</button></div>
     <div class="res-box"></div>
   </div>
 
@@ -382,32 +395,23 @@ summary{{cursor:pointer;font-weight:700;font-size:14px;color:#fff}}
     <h2>📱 GSM → TC Sorgu</h2>
     <div class="desc">Telefon numarasından TC kimlik numarasını bulur.</div>
     <div class="ep">GET /gsmtc/&lt;GSM&gt;</div>
-    <div class="test-box">
-      <input id="gsmIn" placeholder="GSM" value="5327151653">
-      <button onclick="test('/gsmtc/'+gsmIn.value)">Test Et</button>
-    </div>
+    <div class="test-box"><input id="gsmIn" value="5327151653"><button onclick="test('/gsmtc/'+gsmIn.value)">Test Et</button></div>
     <div class="res-box"></div>
   </div>
 
   <div class="card">
     <h2>📂 2015 Mernis (TC)</h2>
-    <div class="desc">Sadece 2015 Mernis kaydını döner (anne, baba, doğum tarihi, cinsiyet, adres).</div>
+    <div class="desc">Sadece 2015 Mernis kaydını döner.</div>
     <div class="ep">GET /2015mernis/tc/&lt;TC&gt;</div>
-    <div class="test-box">
-      <input id="mIn" placeholder="TC" value="18445070762">
-      <button onclick="test('/2015mernis/tc/'+mIn.value)">Test Et</button>
-    </div>
+    <div class="test-box"><input id="mIn" value="18445070762"><button onclick="test('/2015mernis/tc/'+mIn.value)">Test Et</button></div>
     <div class="res-box"></div>
   </div>
 
   <div class="card">
     <h2>🌐 TürkNet (TC)</h2>
-    <div class="desc">TürkNet abonelik kaydını döner (adres, tarife, koordinat, iletişim).</div>
+    <div class="desc">TürkNet abonelik kaydını döner.</div>
     <div class="ep">GET /turknet/tc/&lt;TC&gt;</div>
-    <div class="test-box">
-      <input id="tnIn" placeholder="TC" value="10003416746">
-      <button onclick="test('/turknet/tc/'+tnIn.value)">Test Et</button>
-    </div>
+    <div class="test-box"><input id="tnIn" value="10003416746"><button onclick="test('/turknet/tc/'+tnIn.value)">Test Et</button></div>
     <div class="res-box"></div>
   </div>
 
@@ -422,85 +426,35 @@ summary{{cursor:pointer;font-weight:700;font-size:14px;color:#fff}}
   <details open>
     <summary>🐍 Python requests Örneği</summary>
     <pre><button class="copy-btn" onclick="copyCode(this)">Kopyala</button>import requests
-
 BASE = "https://wrox-api.onrender.com"
-
-# TC Sorgu
-r = requests.get(f"{{BASE}}/tc/18445070762", timeout=20)
-print(r.json())
-
-# Ad Soyad + İl + İlçe
-r = requests.get(f"{{BASE}}/adsoyad", params={{"ad": "ahmet", "soyad": "aydoğdu", "il": "adana"}}, timeout=20)
-print(r.json())
-
-# Plaka
-r = requests.get(f"{{BASE}}/plaka/34KG4978", timeout=20)
-print(r.json())
-
-# GSM -> TC
-r = requests.get(f"{{BASE}}/gsmtc/5327151653", timeout=20)
-print(r.json())</pre>
+print(requests.get(f"{{BASE}}/tc/18445070762", timeout=20).json())
+print(requests.get(f"{{BASE}}/adsoyad", params={{"ad":"ahmet","il":"adana"}}, timeout=20).json())</pre>
   </details>
-
-  <details>
-    <summary>🤖 Telegram Botuna Bağlama</summary>
-    <pre><button class="copy-btn" onclick="copyCode(this)">Kopyala</button>import requests
-from telegram import Update
-from telegram.ext import ContextTypes
-
-API = "https://wrox-api.onrender.com"
-
-async def tc_sorgu(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
-    tc = update.message.text.strip()
-    try:
-        r = requests.get(f"{{API}}/tc/{{tc}}", timeout=20).json()
-        if r.get("durum") == "ok":
-            s = r["sonuc"]
-            mesaj = f"👤 TC: {{s['tc']}}\\n📂 Kaynak: {{r['kaynak']}}"
-            if s.get("mernis"):
-                m = s["mernis"]
-                mesaj += f"\\nAd Soyad: {{m['ad']}} {{m['soyad']}}\\nİl/İlçe: {{m['il']}} / {{m['ilce']}}"
-            await update.message.reply_text(mesaj)
-        else:
-            await update.message.reply_text("❌ Kayıt bulunamadı.")
-    except Exception as e:
-        await update.message.reply_text(f"Hata: {{e}}")</pre>
-  </details>
-
 </div>
 
 <script>
 async function test(path) {{
-  const btn = event.target;
-  const card = btn.closest(".card");
+  const card = event.target.closest(".card");
   const box = card.querySelector(".res-box");
-  if (!box) return;
-  box.classList.add("show");
-  box.textContent = "⏳ Sorgulanıyor...";
+  box.classList.add("show"); box.textContent = "⏳ Sorgulanıyor...";
   try {{
     const res = await fetch(path);
-    const data = await res.json();
-    box.textContent = JSON.stringify(data, null, 2);
-  }} catch (e) {{
-    box.textContent = "❌ Hata: " + e.message;
-  }}
+    box.textContent = JSON.stringify(await res.json(), null, 2);
+  }} catch (e) {{ box.textContent = "❌ " + e.message; }}
 }}
-
 function copyCode(btn) {{
-  const pre = btn.parentElement;
-  const text = pre.innerText.replace("Kopyala", "");
+  const text = btn.parentElement.innerText.replace("Kopyala", "");
   navigator.clipboard.writeText(text).then(() => {{
     btn.textContent = "Kopyalandı ✓";
     setTimeout(() => btn.textContent = "Kopyala", 1500);
   }});
 }}
 </script>
-</body>
-</html>"""
+</body></html>"""
 
 @app.route("/")
 def home():
-    return "<body style='background:#000;color:#fff;font-family:sans-serif;padding:40px'><h1>WROX API</h1><p>Aktif. Dokümantasyon için <a href='/docs' style='color:#4ade80'>/docs</a></p></body>"
+    return "<body style='background:#000;color:#fff;font-family:sans-serif;padding:40px'><h1>WROX API</h1><p><a href='/docs' style='color:#4ade80'>/docs</a></p></body>"
 
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 8080)))
