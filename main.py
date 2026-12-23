@@ -4,16 +4,15 @@ from flask import Flask, jsonify, request
 app = Flask(__name__)
 DB_PATH = "wrox_api.db"
 
-# GitHub'daki mevcut dosya isimleri
 PLAKA_FILE = "Newton_Plaka_Data.txt"
 TC_FILE = "150k data tc ad soyad adres.txt"
 TELEKOM_FILE = "Turk_Telekom_Data_NewtonCheck.txt"
 MERNS_ZIP = "2015mernisdata.zip"
 TURKNET_ZIP = "Türknetdata.zip"
 
-# ---------- 5 DAKİKADA BİR KEEP-ALIVE ----------
+# ---------- 5 DAKİKA KEEP-ALIVE ----------
 def keep_alive():
-    time.sleep(15)  # uygulamanın açılmasını bekle
+    time.sleep(15)
     while True:
         try:
             url = os.environ.get("RENDER_EXTERNAL_URL") or os.environ.get("WEB_URL")
@@ -22,9 +21,8 @@ def keep_alive():
                 print(f"[KEEP-ALIVE] {url} -> {r.status_code}")
         except Exception as e:
             print(f"[KEEP-ALIVE] Hata: {e}")
-        time.sleep(300)  # 5 dakika
+        time.sleep(300)
 
-# ---------- VERİTABANI VE YÜKLEME ----------
 def init_db():
     conn = sqlite3.connect(DB_PATH)
     c = conn.cursor()
@@ -63,7 +61,6 @@ def init_db():
                 if m: rows.append((m.group(1).strip().upper(), m.group(2).strip()))
         c.executemany("INSERT OR IGNORE INTO plaka VALUES (?,?)", rows)
         conn.commit()
-        print(f"[API] Plaka: {len(rows)}")
 
     # 2. TC BİLGİ
     if os.path.exists(TC_FILE) and c.execute("SELECT count(*) FROM tc").fetchone()[0] == 0:
@@ -86,7 +83,6 @@ def init_db():
         c.executemany("INSERT OR IGNORE INTO tc VALUES (?,?,?)", tc_rows)
         c.executemany("INSERT OR IGNORE INTO gsm_tc VALUES (?,?)", gsm_rows)
         conn.commit()
-        print(f"[API] TC: {len(tc_rows)}")
 
     # 3. TELEKOM
     if os.path.exists(TELEKOM_FILE) and c.execute("SELECT count(*) FROM telekom").fetchone()[0] == 0:
@@ -105,28 +101,27 @@ def init_db():
                 tt_rows.append((adsoyad, ",".join(nums), adres))
         c.executemany("INSERT INTO telekom (adsoyad, telefon, adres) VALUES (?,?,?)", tt_rows)
         conn.commit()
-        print(f"[API] Telekom: {len(tt_rows)}")
 
-    # 4. 2015 MERNIS (ZIP)
+    # 4. 2015 MERNIS (ZIP içinden)
     if os.path.exists(MERNS_ZIP) and c.execute("SELECT count(*) FROM mernis").fetchone()[0] == 0:
         pat_m = re.compile(
-            r"\(\s*\d+\s*,\s*'(\d{11})'\s*,\s*'([^']*)'\s*,\s*'([^']*)'\s*,\s*'([^']*)'\s*,\s*'([^']*)'\s*,\s*'([^']*)'\s*,\s*'([^']*)'\s*,\s*'([^']*)'\s*,\s*'([^']*)'\s*,\s*'([^']*)'\s*,\s*'[^']*'\s*,\s*'[^']*'\s*,\s*'([^']*)'\s*,\s*'([^']*)'\s*,\s*'([^']*)'\s*,\s*'([^']*)'"
+            r"\(\s*\d+\s*,\s*'(\d{11})'\s*,\s*'([^']*)'\s*,\s*'([^']*)'\s*,\s*'([^']*)'\s*,\s*'([^']*)'\s*,\s*'([^']*)'\s*,\s*'([^']*)'\s*,\s*'([^']*)'\s*,\s*'([^']*)'\s*,\s*'([^']*)'\s*,\s*'[^']*'\s*,\s*'[^']*'\s*,\s*'([^']*)'\s*,\s*'([^']*)'\s*,\s*'([^']*)'\s*,\s*'([^']*)'",
+            re.DOTALL
         )
         m_rows = []
         with zipfile.ZipFile(MERNS_ZIP) as z:
             for name in z.namelist():
-                with z.open(name) as f:
-                    for raw in f:
-                        m = pat_m.search(raw.decode("utf-8", errors="ignore"))
-                        if m: m_rows.append(m.groups())
-                        if len(m_rows) >= 50000:
-                            c.executemany("INSERT OR IGNORE INTO mernis VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)", m_rows)
-                            m_rows = []
+                if not name.lower().endswith(".txt"): continue
+                data = z.read(name).decode("utf-8", errors="ignore")
+                for m in pat_m.finditer(data):
+                    m_rows.append(m.groups())
+                    if len(m_rows) >= 50000:
+                        c.executemany("INSERT OR IGNORE INTO mernis VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)", m_rows)
+                        m_rows = []
         if m_rows: c.executemany("INSERT OR IGNORE INTO mernis VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)", m_rows)
         conn.commit()
-        print("[API] 2015 Mernis yüklendi")
 
-    # 5. TURKNET (ZIP)
+    # 5. TURKNET (ZIP içinden)
     if os.path.exists(TURKNET_ZIP) and c.execute("SELECT count(*) FROM turknet").fetchone()[0] == 0:
         tn_rows = []
         with zipfile.ZipFile(TURKNET_ZIP) as z:
@@ -150,13 +145,10 @@ def init_db():
                     continue
         c.executemany("INSERT OR IGNORE INTO turknet VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", tn_rows)
         conn.commit()
-        print(f"[API] TürkNet: {len(tn_rows)}")
     conn.close()
 
 if os.path.exists(DB_PATH): os.remove(DB_PATH)
 init_db()
-
-# Uygulama açılırken keep-alive thread başlat
 threading.Thread(target=keep_alive, daemon=True).start()
 
 def query_db(sql, params=()):
@@ -294,9 +286,221 @@ def ep_stats():
     conn.close()
     return jsonify(stats)
 
+# ---------- DOKÜMANTASYON PANELİ (/docs) ----------
+@app.route("/docs")
+def api_docs():
+    conn = sqlite3.connect(DB_PATH); c = conn.cursor()
+    try:
+        stats = {tbl: c.execute(f"SELECT count(*) FROM {tbl}").fetchone()[0] for tbl in ["plaka", "tc", "gsm_tc", "telekom", "mernis", "turknet"]}
+    except:
+        stats = {}
+    conn.close()
+
+    return f"""<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>WROX API - Dokümantasyon</title>
+<style>
+*{{margin:0;padding:0;box-sizing:border-box;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif}}
+body{{background:#000;color:#fff;line-height:1.6}}
+.top{{position:sticky;top:0;background:#0a0a0a;border-bottom:1px solid #1a1a1a;padding:16px 20px;display:flex;justify-content:space-between;align-items:center;z-index:10}}
+.top h1{{font-size:18px;letter-spacing:3px;font-weight:800}}
+.top span{{font-size:11px;color:#666;background:#111;padding:4px 10px;border-radius:6px;border:1px solid #222}}
+.wrap{{max-width:900px;margin:0 auto;padding:24px 16px 60px}}
+.stats{{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin-bottom:28px}}
+.stat{{background:#0a0a0a;border:1px solid #1a1a1a;border-radius:12px;padding:14px;text-align:center}}
+.stat b{{display:block;font-size:20px;color:#fff}}
+.stat small{{font-size:10px;color:#555;letter-spacing:1px;text-transform:uppercase}}
+.card{{background:#0a0a0a;border:1px solid #1a1a1a;border-radius:14px;padding:20px;margin-bottom:16px}}
+.card h2{{font-size:15px;margin-bottom:6px;color:#fff}}
+.desc{{font-size:13px;color:#888;margin-bottom:12px}}
+.ep{{display:inline-block;background:#111;border:1px solid #222;color:#4ade80;font-family:monospace;font-size:12px;padding:5px 10px;border-radius:6px;margin-bottom:12px}}
+.test-box{{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}}
+.test-box input{{flex:1;min-width:160px;padding:10px 12px;border-radius:8px;border:1px solid #222;background:#000;color:#fff;font-size:13px;outline:none}}
+.test-box input:focus{{border-color:#444}}
+.test-box button{{padding:10px 16px;border-radius:8px;border:none;background:#fff;color:#000;font-weight:700;font-size:13px;cursor:pointer}}
+.test-box button:active{{transform:scale(.97)}}
+.res-box{{margin-top:10px;padding:12px;border-radius:8px;background:#000;border:1px solid #1a1a1a;font-family:monospace;font-size:11px;color:#aaa;white-space:pre-wrap;word-break:break-word;max-height:220px;overflow:auto;display:none}}
+.res-box.show{{display:block}}
+pre{{background:#000;border:1px solid #1a1a1a;border-radius:10px;padding:14px;font-family:monospace;font-size:11px;color:#bbb;overflow-x:auto;margin-top:10px;position:relative}}
+.copy-btn{{position:absolute;top:8px;right:8px;background:#161616;border:1px solid #2a2a2a;color:#888;font-size:10px;padding:3px 8px;border-radius:5px;cursor:pointer}}
+details{{margin-top:16px;background:#0a0a0a;border:1px solid #1a1a1a;border-radius:12px;padding:16px}}
+summary{{cursor:pointer;font-weight:700;font-size:14px;color:#fff}}
+</style>
+</head>
+<body>
+<div class="top"><h1>WROX API</h1><span>DOKÜMANTASYON & TEST</span></div>
+<div class="wrap">
+
+  <div class="stats">
+    <div class="stat"><b>{stats.get("plaka",0):,}</b><small>Plaka</small></div>
+    <div class="stat"><b>{stats.get("tc",0):,}</b><small>TC Bilgi</small></div>
+    <div class="stat"><b>{stats.get("gsm_tc",0):,}</b><small>GSM → TC</small></div>
+    <div class="stat"><b>{stats.get("mernis",0):,}</b><small>2015 Mernis</small></div>
+    <div class="stat"><b>{stats.get("turknet",0):,}</b><small>TürkNet</small></div>
+    <div class="stat"><b>{stats.get("telekom",0):,}</b><small>Telekom</small></div>
+  </div>
+
+  <div class="card">
+    <h2>🔍 TC Sorgu (Birleşik)</h2>
+    <div class="desc">TC ile Mernis, TürkNet, TC Bilgi ve GSM bilgilerini tek seferde getirir.</div>
+    <div class="ep">GET /tc/&lt;TC&gt;</div>
+    <div class="test-box">
+      <input id="tcIn" placeholder="TC" value="18445070762">
+      <button onclick="test('/tc/'+tcIn.value)">Test Et</button>
+    </div>
+    <div class="res-box"></div>
+  </div>
+
+  <div class="card">
+    <h2>👤 Ad Soyad + İl / İlçe Sorgu</h2>
+    <div class="desc">2015mernis, tc ve turknet kaynaklarında ad, soyad, il ve ilçe filtreli arama yapar.</div>
+    <div class="ep">GET /adsoyad?ad=&amp;soyad=&amp;il=&amp;ilce=</div>
+    <div class="test-box">
+      <input id="adIn" placeholder="Ad" value="ahmet">
+      <input id="soyadIn" placeholder="Soyad" value="aydoğdu">
+      <input id="ilIn" placeholder="İl" value="adana">
+      <button onclick="test('/adsoyad?ad='+encodeURIComponent(adIn.value)+'&soyad='+encodeURIComponent(soyadIn.value)+'&il='+encodeURIComponent(ilIn.value))">Test Et</button>
+    </div>
+    <div class="res-box"></div>
+  </div>
+
+  <div class="card">
+    <h2>🚗 Plaka Sorgu</h2>
+    <div class="desc">Plaka kodundan araç/kişi bilgisini getirir.</div>
+    <div class="ep">GET /plaka/&lt;PLAKA&gt;</div>
+    <div class="test-box">
+      <input id="plakaIn" placeholder="Plaka" value="34KG4978">
+      <button onclick="test('/plaka/'+plakaIn.value)">Test Et</button>
+    </div>
+    <div class="res-box"></div>
+  </div>
+
+  <div class="card">
+    <h2>📱 GSM → TC Sorgu</h2>
+    <div class="desc">Telefon numarasından TC kimlik numarasını bulur.</div>
+    <div class="ep">GET /gsmtc/&lt;GSM&gt;</div>
+    <div class="test-box">
+      <input id="gsmIn" placeholder="GSM" value="5327151653">
+      <button onclick="test('/gsmtc/'+gsmIn.value)">Test Et</button>
+    </div>
+    <div class="res-box"></div>
+  </div>
+
+  <div class="card">
+    <h2>📂 2015 Mernis (TC)</h2>
+    <div class="desc">Sadece 2015 Mernis kaydını döner (anne, baba, doğum tarihi, cinsiyet, adres).</div>
+    <div class="ep">GET /2015mernis/tc/&lt;TC&gt;</div>
+    <div class="test-box">
+      <input id="mIn" placeholder="TC" value="18445070762">
+      <button onclick="test('/2015mernis/tc/'+mIn.value)">Test Et</button>
+    </div>
+    <div class="res-box"></div>
+  </div>
+
+  <div class="card">
+    <h2>🌐 TürkNet (TC)</h2>
+    <div class="desc">TürkNet abonelik kaydını döner (adres, tarife, koordinat, iletişim).</div>
+    <div class="ep">GET /turknet/tc/&lt;TC&gt;</div>
+    <div class="test-box">
+      <input id="tnIn" placeholder="TC" value="10003416746">
+      <button onclick="test('/turknet/tc/'+tnIn.value)">Test Et</button>
+    </div>
+    <div class="res-box"></div>
+  </div>
+
+  <div class="card">
+    <h2>📊 İstatistik</h2>
+    <div class="desc">Veritabanındaki kayıt sayılarını döner.</div>
+    <div class="ep">GET /stats</div>
+    <div class="test-box"><button onclick="test('/stats')">Test Et</button></div>
+    <div class="res-box"></div>
+  </div>
+
+  <details open>
+    <summary>🐍 Python requests Örneği</summary>
+    <pre><button class="copy-btn" onclick="copyCode(this)">Kopyala</button>import requests
+
+BASE = "https://wrox-api.onrender.com"
+
+# TC Sorgu
+r = requests.get(f"{{BASE}}/tc/18445070762", timeout=20)
+print(r.json())
+
+# Ad Soyad + İl + İlçe
+r = requests.get(f"{{BASE}}/adsoyad", params={{"ad": "ahmet", "soyad": "aydoğdu", "il": "adana"}}, timeout=20)
+print(r.json())
+
+# Plaka
+r = requests.get(f"{{BASE}}/plaka/34KG4978", timeout=20)
+print(r.json())
+
+# GSM -> TC
+r = requests.get(f"{{BASE}}/gsmtc/5327151653", timeout=20)
+print(r.json())</pre>
+  </details>
+
+  <details>
+    <summary>🤖 Telegram Botuna Bağlama</summary>
+    <pre><button class="copy-btn" onclick="copyCode(this)">Kopyala</button>import requests
+from telegram import Update
+from telegram.ext import ContextTypes
+
+API = "https://wrox-api.onrender.com"
+
+async def tc_sorgu(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    tc = update.message.text.strip()
+    try:
+        r = requests.get(f"{{API}}/tc/{{tc}}", timeout=20).json()
+        if r.get("durum") == "ok":
+            s = r["sonuc"]
+            mesaj = f"👤 TC: {{s['tc']}}\\n📂 Kaynak: {{r['kaynak']}}"
+            if s.get("mernis"):
+                m = s["mernis"]
+                mesaj += f"\\nAd Soyad: {{m['ad']}} {{m['soyad']}}\\nİl/İlçe: {{m['il']}} / {{m['ilce']}}"
+            await update.message.reply_text(mesaj)
+        else:
+            await update.message.reply_text("❌ Kayıt bulunamadı.")
+    except Exception as e:
+        await update.message.reply_text(f"Hata: {{e}}")</pre>
+  </details>
+
+</div>
+
+<script>
+async function test(path) {{
+  const btn = event.target;
+  const card = btn.closest(".card");
+  const box = card.querySelector(".res-box");
+  if (!box) return;
+  box.classList.add("show");
+  box.textContent = "⏳ Sorgulanıyor...";
+  try {{
+    const res = await fetch(path);
+    const data = await res.json();
+    box.textContent = JSON.stringify(data, null, 2);
+  }} catch (e) {{
+    box.textContent = "❌ Hata: " + e.message;
+  }}
+}}
+
+function copyCode(btn) {{
+  const pre = btn.parentElement;
+  const text = pre.innerText.replace("Kopyala", "");
+  navigator.clipboard.writeText(text).then(() => {{
+    btn.textContent = "Kopyalandı ✓";
+    setTimeout(() => btn.textContent = "Kopyala", 1500);
+  }});
+}}
+</script>
+</body>
+</html>"""
+
 @app.route("/")
 def home():
-    return "<body style='background:#000;color:#fff;font-family:sans-serif;padding:40px'><h1>WROX API</h1><p>Plaka, TC, GSM, Telekom, 2015mernis, Turknet aktif.</p></body>"
+    return "<body style='background:#000;color:#fff;font-family:sans-serif;padding:40px'><h1>WROX API</h1><p>Aktif. Dokümantasyon için <a href='/docs' style='color:#4ade80'>/docs</a></p></body>"
 
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 8080)))
