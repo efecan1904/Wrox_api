@@ -1,10 +1,19 @@
-import os, re, sqlite3, json, zipfile, threading, time, requests, io, hashlib, ssl, socket
+import os, re, sqlite3, json, zipfile, threading, time, requests, io, hashlib, ssl, socket, logging
+from datetime import datetime
 from flask import Flask, jsonify, request
 from PIL import Image
 from PIL.ExifTags import TAGS, GPSTAGS
+from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup, ChatMember
+from telegram.ext import (
+    Application, CommandHandler, CallbackQueryHandler,
+    MessageHandler, filters, ContextTypes, ConversationHandler
+)
 
+logging.basicConfig(level=logging.INFO)
 app = Flask(__name__)
+
 DB_PATH = "wrox_api.db"
+BOT_DB_PATH = "bot.db"
 
 PLAKA_FILE = "Newton_Plaka_Data.txt"
 TC_FILE = "150k data tc ad soyad adres.txt"
@@ -13,21 +22,13 @@ MERNS_ZIP = "2015mernisdata.zip"
 TURKNET_ZIP = "Türknetdata.zip"
 
 TELEGRAM_USERNAME = "exercan"
-BOT_TOKEN = "9065024240:AAHJX2JFAC27GWYSlllJyk8c3q7JVUmvIys"
-ADMIN_CHAT_ID = 9018995687
+BOT_TOKEN = "9082687657:AAE_2U4Qj8ZDOnSmsZ4BwaFhciPnMIMM7oQ"
+ADMIN_IDS = {9018995687}
+API_URL = os.environ.get("RENDER_EXTERNAL_URL") or os.environ.get("WEB_URL", "https://wrox-api.onrender.com")
 
-def keep_alive():
-    time.sleep(15)
-    while True:
-        try:
-            url = os.environ.get("RENDER_EXTERNAL_URL") or os.environ.get("WEB_URL")
-            if url:
-                r = requests.get(url.rstrip("/"), timeout=15)
-                print(f"[KEEP-ALIVE] {url} -> {r.status_code}")
-        except Exception as e:
-            print(f"[KEEP-ALIVE] {e}")
-        time.sleep(300)
-
+# =========================================================
+# 1. VERİTABANI (API)
+# =========================================================
 def read_file_smart(path):
     with open(path, "rb") as f: raw = f.read()
     for enc in ("utf-8", "utf-8-sig", "iso-8859-9", "latin-1", "utf-16"):
@@ -147,7 +148,6 @@ def init_db():
     conn.close()
 
 if not os.path.exists(DB_PATH): init_db()
-threading.Thread(target=keep_alive, daemon=True).start()
 
 def query_db(sql, params=()):
     conn = sqlite3.connect(DB_PATH); conn.row_factory = sqlite3.Row
@@ -198,24 +198,21 @@ def iban_valid(iban):
     try: return int(numeric) % 97 == 1
     except: return False
 
+# =========================================================
+# 2. API ENDPOINTLERİ
+# =========================================================
 def ip_info(ip):
-    try:
-        r = requests.get(f"http://ip-api.com/json/{ip}?fields=status,country,regionName,city,isp,org,as,query,lat,lon,timezone,proxy,hosting,mobile", timeout=10)
-        return r.json()
+    try: return requests.get(f"http://ip-api.com/json/{ip}?fields=status,country,regionName,city,isp,org,as,query,lat,lon,timezone,proxy,hosting,mobile", timeout=10).json()
     except Exception as e: return {"hata": str(e)}
 
 def dns_lookup(domain, rtype="A"):
     try:
-        r = requests.get(f"https://dns.google/resolve?name={domain}&type={rtype}", timeout=10)
-        j = r.json()
+        j = requests.get(f"https://dns.google/resolve?name={domain}&type={rtype}", timeout=10).json()
         return {"domain": domain, "type": rtype, "answers": [a.get("data") for a in j.get("Answer", [])]}
     except Exception as e: return {"hata": str(e)}
 
 def dns_full(domain):
-    out = {}
-    for rtype in ("A", "AAAA", "MX", "TXT", "NS", "SOA"):
-        out[rtype] = dns_lookup(domain, rtype).get("answers", [])
-    return {"domain": domain, "dns": out}
+    return {"domain": domain, "dns": {rt: dns_lookup(domain, rt).get("answers", []) for rt in ("A","AAAA","MX","TXT","NS","SOA")}}
 
 def whois_rdap(domain):
     try:
@@ -234,7 +231,6 @@ def domain_yas(domain):
         if ev.get("eventAction") == "registration":
             date = ev.get("eventDate", "")
             try:
-                from datetime import datetime
                 dt = datetime.fromisoformat(date.replace("Z", "+00:00"))
                 return {"domain": domain, "kayit": date, "yas_yil": (datetime.now(dt.tzinfo) - dt).days // 365}
             except: return {"domain": domain, "kayit": date}
@@ -242,18 +238,16 @@ def domain_yas(domain):
 
 def email_breach(email):
     try:
-        r = requests.get(f"https://haveibeenpwned.com/api/v3/breachedaccount/{email}?truncateResponse=false",
-                         headers={"User-Agent": "WROX-OSINT"}, timeout=10)
+        r = requests.get(f"https://haveibeenpwned.com/api/v3/breachedaccount/{email}?truncateResponse=false", headers={"User-Agent":"WROX-OSINT"}, timeout=10)
         if r.status_code == 200: return r.json()
-        if r.status_code == 404: return {"durum": "temiz", "email": email, "breach": []}
-        if r.status_code == 429: return {"hata": "Rate limit (HIBP)"}
+        if r.status_code == 404: return {"durum":"temiz","email":email,"breach":[]}
         return {"hata": f"HIBP {r.status_code}"}
     except Exception as e: return {"hata": str(e)}
 
 def email_format(email):
     ok = bool(re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", email))
     domain = email.split("@")[-1] if ok else ""
-    return {"email": email, "format_gecerli": ok, "domain": domain, "mx": dns_lookup(domain, "MX") if ok else {"hata": "geçersiz"}}
+    return {"email": email, "format_gecerli": ok, "domain": domain, "mx": dns_lookup(domain, "MX") if ok else {"hata":"geçersiz"}}
 
 def ssl_zincir(domain):
     try:
@@ -269,16 +263,15 @@ def ssl_zincir(domain):
 
 def http_metot(url):
     try:
-        if not url.startswith(("http://", "https://")): url = "https://" + url
+        if not url.startswith(("http://","https://")): url = "https://"+url
         r = requests.options(url, timeout=10)
-        return {"url": url, "allow": r.headers.get("Allow", ""), "status": r.status_code}
+        return {"url": url, "allow": r.headers.get("Allow",""), "status": r.status_code}
     except Exception as e: return {"hata": str(e)}
 
 def robots_txt(domain):
     try:
         r = requests.get(f"https://{domain}/robots.txt", timeout=10)
-        if r.status_code != 200: return {"hata": f"HTTP {r.status_code}"}
-        return {"domain": domain, "robots": r.text[:2000]}
+        return {"domain": domain, "robots": r.text[:2000]} if r.status_code == 200 else {"hata": f"HTTP {r.status_code}"}
     except Exception as e: return {"hata": str(e)}
 
 def sitemap_xml(domain):
@@ -291,27 +284,27 @@ def sitemap_xml(domain):
 
 def technology(domain):
     try:
-        r = requests.get(f"https://{domain}", timeout=15, headers={"User-Agent": "WROX-OSINT/1.0"})
-        t = r.text.lower(); teknolojiler = []
-        if "wp-content" in t or "wp-includes" in t: teknolojiler.append("WordPress")
-        if "shopify" in t: teknolojiler.append("Shopify")
-        if "cloudflare" in t or "cf-ray" in str(r.headers).lower(): teknolojiler.append("Cloudflare")
-        if "jquery" in t: teknolojiler.append("jQuery")
-        if "bootstrap" in t: teknolojiler.append("Bootstrap")
-        if "react" in t: teknolojiler.append("React")
-        if "next.js" in t or "__next_data__" in t: teknolojiler.append("Next.js")
-        if "laravel" in t: teknolojiler.append("Laravel")
-        if "nginx" in r.headers.get("Server", "").lower(): teknolojiler.append("Nginx")
-        if "apache" in r.headers.get("Server", "").lower(): teknolojiler.append("Apache")
-        return {"domain": domain, "server": r.headers.get("Server", ""), "teknolojiler": teknolojiler}
+        r = requests.get(f"https://{domain}", timeout=15, headers={"User-Agent":"WROX-OSINT/1.0"})
+        t = r.text.lower(); tek = []
+        if "wp-content" in t or "wp-includes" in t: tek.append("WordPress")
+        if "shopify" in t: tek.append("Shopify")
+        if "cloudflare" in t or "cf-ray" in str(r.headers).lower(): tek.append("Cloudflare")
+        if "jquery" in t: tek.append("jQuery")
+        if "bootstrap" in t: tek.append("Bootstrap")
+        if "react" in t: tek.append("React")
+        if "next.js" in t or "__next_data__" in t: tek.append("Next.js")
+        if "laravel" in t: tek.append("Laravel")
+        if "nginx" in r.headers.get("Server","").lower(): tek.append("Nginx")
+        if "apache" in r.headers.get("Server","").lower(): tek.append("Apache")
+        return {"domain": domain, "server": r.headers.get("Server",""), "teknolojiler": tek}
     except Exception as e: return {"hata": str(e)}
 
 def social_meta(url):
     try:
-        if not url.startswith(("http://", "https://")): url = "https://" + url
-        r = requests.get(url, timeout=15, headers={"User-Agent": "WROX-OSINT/1.0"})
+        if not url.startswith(("http://","https://")): url = "https://"+url
+        r = requests.get(url, timeout=15, headers={"User-Agent":"WROX-OSINT/1.0"})
         def meta(prop):
-            m = re.search(r'<meta[^>]+(?:property|name)=["\']' + prop + r'["\'][^>]+content=["\'](.*?)["\']', r.text, re.I)
+            m = re.search(r'<meta[^>]+(?:property|name)=["\']'+prop+r'["\'][^>]+content=["\'](.*?)["\']', r.text, re.I)
             return m.group(1) if m else ""
         return {"url": url, "og_title": meta("og:title"), "og_description": meta("og:description"),
                 "og_image": meta("og:image"), "og_url": meta("og:url"),
@@ -321,44 +314,40 @@ def social_meta(url):
 
 def wayback(domain):
     try:
-        r = requests.get(f"http://web.archive.org/cdx/search/cdx?url={domain}/*&output=json&limit=5&collapse=urlkey", timeout=20)
-        j = r.json()
-        return {"domain": domain, "snapshot_ornek": j[1:6] if len(j) > 1 else [], "bulunan": len(j) - 1 if len(j) > 0 else 0}
+        j = requests.get(f"http://web.archive.org/cdx/search/cdx?url={domain}/*&output=json&limit=5&collapse=urlkey", timeout=20).json()
+        return {"domain": domain, "snapshot_ornek": j[1:6] if len(j)>1 else [], "bulunan": len(j)-1 if len(j)>0 else 0}
     except Exception as e: return {"hata": str(e)}
 
 def reverse_whois(email):
     try:
         r = requests.get(f"https://rdap.org/entity/{email}", timeout=10)
-        if r.status_code != 200: return {"hata": "RDAP entity bulunamadı"}
+        if r.status_code != 200: return {"hata":"RDAP entity bulunamadı"}
         j = r.json()
         return {"email": email, "entities": j.get("entities", []), "vcard": j.get("vcardArray", [])}
     except Exception as e: return {"hata": str(e)}
 
 def gsm_operator(gsm):
     g = norm_gsm(gsm)
-    if len(g) != 10: return {"hata": "GSM 10 haneli olmalı (5xx...)"}
+    if len(g) != 10: return {"hata":"GSM 10 haneli olmalı"}
     p3 = g[:3]
     turkcell = {"530","531","532","533","534","535","536","537","538","539","561"}
     vodafone = {"540","541","542","543","544","545","546","547","548","549"}
     tt = {"500","501","502","503","504","505","506","507","508","509","550","551","552","553","554","555","556","559"}
-    if p3 in turkcell: op = "Turkcell"
-    elif p3 in vodafone: op = "Vodafone"
-    elif p3 in tt: op = "Türk Telekom"
-    else: op = "Bilinmiyor"
+    op = "Turkcell" if p3 in turkcell else "Vodafone" if p3 in vodafone else "Türk Telekom" if p3 in tt else "Bilinmiyor"
     return {"gsm": g, "operator": op, "onek": p3}
 
 def url_info(url):
     try:
-        if not url.startswith(("http://", "https://")): url = "https://" + url
-        r = requests.get(url, timeout=15, headers={"User-Agent": "WROX-OSINT/1.0"})
-        m = re.search(r"<title[^>]*>(.*?)</title>", r.text, re.I | re.S)
+        if not url.startswith(("http://","https://")): url = "https://"+url
+        r = requests.get(url, timeout=15, headers={"User-Agent":"WROX-OSINT/1.0"})
+        m = re.search(r"<title[^>]*>(.*?)</title>", r.text, re.I|re.S)
         desc = re.search(r'<meta[^>]+name=["\']description["\'][^>]+content=["\'](.*?)["\']', r.text, re.I)
-        favicon = re.search(r'<link[^>]+rel=["\'][^"\']*icon[^"\']*["\'][^>]+href=["\'](.*?)["\']', r.text, re.I)
+        fav = re.search(r'<link[^>]+rel=["\'][^"\']*icon[^"\']*["\'][^>]+href=["\'](.*?)["\']', r.text, re.I)
         fav_url = ""
-        if favicon:
-            fav_url = favicon.group(1)
-            if fav_url.startswith("//"): fav_url = "https:" + fav_url
-            elif fav_url.startswith("/"): fav_url = url.rstrip("/") + fav_url
+        if fav:
+            fav_url = fav.group(1)
+            if fav_url.startswith("//"): fav_url = "https:"+fav_url
+            elif fav_url.startswith("/"): fav_url = url.rstrip("/")+fav_url
         return {"url": url, "status": r.status_code, "title": m.group(1).strip() if m else "",
                 "description": desc.group(1).strip() if desc else "", "favicon": fav_url}
     except Exception as e: return {"hata": str(e)}
@@ -367,9 +356,9 @@ def subdomains_crtsh(domain):
     try:
         r = requests.get(f"https://crt.sh/?q=%25.{domain}&output=json", timeout=25)
         if r.status_code != 200: return {"hata": f"crt.sh {r.status_code}"}
-        data = r.json(); subs = set()
-        for item in data:
-            for name in item.get("name_value", "").split("\n"):
+        subs = set()
+        for item in r.json():
+            for name in item.get("name_value","").split("\n"):
                 name = name.strip().lower()
                 if name.endswith(domain) and "*" not in name: subs.add(name)
         return {"domain": domain, "toplam": len(subs), "subdomain": sorted(list(subs))[:100]}
@@ -377,10 +366,8 @@ def subdomains_crtsh(domain):
 
 def domain_breach(domain):
     try:
-        r = requests.get(f"https://haveibeenpwned.com/api/v3/breaches?domain={domain}",
-                         headers={"User-Agent": "WROX-OSINT"}, timeout=15)
-        if r.status_code == 200: return {"durum": "ok", "domain": domain, "sizinti": r.json()}
-        return {"hata": f"HIBP {r.status_code}"}
+        r = requests.get(f"https://haveibeenpwned.com/api/v3/breaches?domain={domain}", headers={"User-Agent":"WROX-OSINT"}, timeout=15)
+        return {"durum":"ok","domain":domain,"sizinti":r.json()} if r.status_code == 200 else {"hata": f"HIBP {r.status_code}"}
     except Exception as e: return {"hata": str(e)}
 
 def photo_osint(file_bytes, filename):
@@ -397,7 +384,7 @@ def photo_osint(file_bytes, filename):
                     for k, v in value.items(): gps[GPSTAGS.get(k, k)] = v
                 else:
                     try:
-                        if isinstance(value, (bytes, bytearray)): value = value.decode("utf-8", "ignore")
+                        if isinstance(value, (bytes, bytearray)): value = value.decode("utf-8","ignore")
                         data[str(tag)] = str(value)
                     except: pass
         if gps:
@@ -409,589 +396,532 @@ def photo_osint(file_bytes, filename):
                 lon_v = to_dec(lon) * (-1 if lon_ref == "W" else 1)
                 gps["lat"], gps["lon"] = round(lat_v, 6), round(lon_v, 6)
                 gps["maps"] = f"https://www.google.com/maps?q={lat_v},{lon_v}"
-        out["exif"] = data or "yok"
-        out["gps"] = gps or "yok"
-        out["ters_arama_linkleri"] = {"google_lens": "https://lens.google.com/",
-                                      "yandex": "https://yandex.com/images/search?rpt=imageview",
-                                      "tineye": "https://tineye.com/"}
+        out["exif"] = data or "yok"; out["gps"] = gps or "yok"
+        out["ters_arama_linkleri"] = {"google_lens":"https://lens.google.com/","yandex":"https://yandex.com/images/search?rpt=imageview","tineye":"https://tineye.com/"}
         return out
     except Exception as e: return {"hata": str(e)}
 
 def abuse_check(ip):
     try:
-        r = requests.get(f"https://api.abuseipdb.com/api/v2/check?ipAddress={ip}",
-                         headers={"Accept": "application/json"}, timeout=10)
-        if r.status_code == 401: return {"hata": "AbuseIPDB API key gerekli"}
+        r = requests.get(f"https://api.abuseipdb.com/api/v2/check?ipAddress={ip}", headers={"Accept":"application/json"}, timeout=10)
+        if r.status_code == 401: return {"hata":"AbuseIPDB API key gerekli"}
         return r.json()
     except Exception as e: return {"hata": str(e)}
 
+# ---------- API ROUTES ----------
 @app.route("/plaka/<plaka>")
 def ep_plaka(plaka):
     res = query_db("SELECT * FROM plaka WHERE plaka=?", (plaka.strip().upper(),))
-    if res: return jsonify({"durum": "ok", "sonuc": res[0]})
-    return jsonify({"hata": "Kayıt yok"}), 404
+    return jsonify({"durum":"ok","sonuc":res[0]}) if res else (jsonify({"hata":"Kayıt yok"}), 404)
 
 @app.route("/tc/<tc>")
 def ep_tc(tc):
-    tc = re.sub(r"\D", "", tc)
-    m_res = query_db("SELECT * FROM mernis WHERE tc=?", (tc,))
-    tc_res = query_db("SELECT * FROM tc WHERE tc=?", (tc,))
-    tn_res = query_db("SELECT * FROM turknet WHERE tc=?", (tc,))
+    tc = re.sub(r"\D","",tc)
+    m = query_db("SELECT * FROM mernis WHERE tc=?", (tc,))
+    t = query_db("SELECT * FROM tc WHERE tc=?", (tc,))
+    tn = query_db("SELECT * FROM turknet WHERE tc=?", (tc,))
     gsm = find_gsms_by_tc(tc)
-    if m_res or tc_res or tn_res:
-        return jsonify({"durum": "ok", "kaynak": "2015mernis" if m_res else ("turknet" if tn_res else "tc"),
-                        "sonuc": {"tc": tc, "mernis": m_res[0] if m_res else None,
-                                  "turknet": tn_res[0] if tn_res else None,
-                                  "tc_bilgi": tc_res[0] if tc_res else None, "gsm": gsm}})
-    return jsonify({"hata": "Kayıt yok"}), 404
+    if m or t or tn:
+        return jsonify({"durum":"ok","kaynak":"2015mernis" if m else ("turknet" if tn else "tc"),
+                        "sonuc":{"tc":tc,"mernis":m[0] if m else None,"turknet":tn[0] if tn else None,"tc_bilgi":t[0] if t else None,"gsm":gsm}})
+    return jsonify({"hata":"Kayıt yok"}), 404
 
 @app.route("/2015mernis/tc/<tc>")
-def ep_mernis_tc(tc):
-    res = query_db("SELECT * FROM mernis WHERE tc=?", (re.sub(r"\D", "", tc),))
-    if res: return jsonify({"durum": "ok", "kaynak": "2015mernis", "sonuc": res[0]})
-    return jsonify({"hata": "Kayıt yok"}), 404
+def ep_mernis(tc):
+    res = query_db("SELECT * FROM mernis WHERE tc=?", (re.sub(r"\D","",tc),))
+    return jsonify({"durum":"ok","kaynak":"2015mernis","sonuc":res[0]}) if res else (jsonify({"hata":"Kayıt yok"}), 404)
 
 @app.route("/turknet/tc/<tc>")
-def ep_turknet_tc(tc):
-    res = query_db("SELECT * FROM turknet WHERE tc=?", (re.sub(r"\D", "", tc),))
-    if res: return jsonify({"durum": "ok", "kaynak": "turknet", "sonuc": res[0]})
-    return jsonify({"hata": "Kayıt yok"}), 404
+def ep_tn(tc):
+    res = query_db("SELECT * FROM turknet WHERE tc=?", (re.sub(r"\D","",tc),))
+    return jsonify({"durum":"ok","kaynak":"turknet","sonuc":res[0]}) if res else (jsonify({"hata":"Kayıt yok"}), 404)
 
 @app.route("/gsmtc/<gsm>")
 def ep_gsmtc(gsm):
     g = norm_gsm(gsm); tc = find_tc_by_gsm(g)
     if tc:
-        m_res = query_db("SELECT * FROM mernis WHERE tc=?", (tc,))
-        tn_res = query_db("SELECT * FROM turknet WHERE tc=?", (tc,))
-        tc_res = query_db("SELECT * FROM tc WHERE tc=?", (tc,))
-        return jsonify({"durum": "ok", "kaynak": "2015mernis" if m_res else ("turknet" if tn_res else "tc"),
-                        "sonuc": {"gsm": g, "tc": tc, "mernis": m_res[0] if m_res else None,
-                                  "turknet": tn_res[0] if tn_res else None, "tc_bilgi": tc_res[0] if tc_res else None}})
-    return jsonify({"hata": "Kayıt yok"}), 404
+        m = query_db("SELECT * FROM mernis WHERE tc=?", (tc,))
+        tn = query_db("SELECT * FROM turknet WHERE tc=?", (tc,))
+        t = query_db("SELECT * FROM tc WHERE tc=?", (tc,))
+        return jsonify({"durum":"ok","sonuc":{"gsm":g,"tc":tc,"mernis":m[0] if m else None,"turknet":tn[0] if tn else None,"tc_bilgi":t[0] if t else None}})
+    return jsonify({"hata":"Kayıt yok"}), 404
 
 @app.route("/tcgsm/<tc>")
 def ep_tcgsm(tc):
-    tc = re.sub(r"\D", "", tc); gsms = find_gsms_by_tc(tc)
-    if gsms: return jsonify({"durum": "ok", "sonuc": {"tc": tc, "gsm": gsms}})
-    return jsonify({"hata": "Kayıt yok"}), 404
+    gsms = find_gsms_by_tc(tc)
+    return jsonify({"durum":"ok","sonuc":{"tc":tc,"gsm":gsms}}) if gsms else (jsonify({"hata":"Kayıt yok"}), 404)
 
 @app.route("/adsoyad")
 def ep_adsoyad():
-    ad = request.args.get("ad", "").strip().upper()
-    soyad = request.args.get("soyad", "").strip().upper()
-    il = request.args.get("il", "").strip().upper()
-    ilce = request.args.get("ilce", "").strip().upper()
-    mahalle = request.args.get("mahalle", "").strip().upper()
-    cadde = request.args.get("cadde", "").strip().upper()
-    cinsiyet = request.args.get("cinsiyet", "").strip().upper()
-    limit = min(int(request.args.get("limit", 20)), 100)
-    offset = int(request.args.get("offset", 0))
-    if not ad and not soyad: return jsonify({"hata": "ad veya soyad gerekli"}), 400
-
+    ad = request.args.get("ad","").strip().upper()
+    soyad = request.args.get("soyad","").strip().upper()
+    il = request.args.get("il","").strip().upper()
+    ilce = request.args.get("ilce","").strip().upper()
+    limit = min(int(request.args.get("limit",20)),100); offset = int(request.args.get("offset",0))
+    if not ad and not soyad: return jsonify({"hata":"ad veya soyad gerekli"}), 400
     sql_m = "SELECT * FROM mernis WHERE 1=1"; pm = []
     if ad: sql_m += " AND UPPER(ad) LIKE ?"; pm.append(f"%{ad}%")
     if soyad: sql_m += " AND UPPER(soyad) LIKE ?"; pm.append(f"%{soyad}%")
     if il: sql_m += " AND UPPER(il) LIKE ?"; pm.append(f"%{il}%")
     if ilce: sql_m += " AND UPPER(ilce) LIKE ?"; pm.append(f"%{ilce}%")
-    if mahalle: sql_m += " AND UPPER(mahalle) LIKE ?"; pm.append(f"%{mahalle}%")
-    if cadde: sql_m += " AND UPPER(cadde) LIKE ?"; pm.append(f"%{cadde}%")
-    if cinsiyet: sql_m += " AND UPPER(cinsiyet) = ?"; pm.append(cinsiyet)
-    sql_m += f" LIMIT {limit} OFFSET {offset}"
-    m_res = query_db(sql_m, pm)
-
-    base = f"%{ad or soyad}%"; ptc = [base]
-    sql_tc = "SELECT * FROM tc WHERE UPPER(adsoyad) LIKE ?"
+    m_res = query_db(sql_m+f" LIMIT {limit} OFFSET {offset}", pm)
+    ptc = [f"%{ad or soyad}%"]; sql_tc = "SELECT * FROM tc WHERE UPPER(adsoyad) LIKE ?"
     if soyad: sql_tc += " AND UPPER(adsoyad) LIKE ?"; ptc.append(f"%{soyad}%")
     if il: sql_tc += " AND UPPER(adres) LIKE ?"; ptc.append(f"%{il}%")
-    if ilce: sql_tc += " AND UPPER(adres) LIKE ?"; ptc.append(f"%{ilce}%")
-    sql_tc += f" LIMIT {limit} OFFSET {offset}"
-    tc_res = query_db(sql_tc, ptc)
-
-    sql_tn = "SELECT * FROM turknet WHERE UPPER(ad) LIKE ?"; ptn = [f"%{ad or soyad}%"]
+    t_res = query_db(sql_tc+f" LIMIT {limit} OFFSET {offset}", ptc)
+    ptn = [f"%{ad or soyad}%"]; sql_tn = "SELECT * FROM turknet WHERE UPPER(ad) LIKE ?"
     if soyad: sql_tn += " AND UPPER(soyad) LIKE ?"; ptn.append(f"%{soyad}%")
     if il: sql_tn += " AND UPPER(il) LIKE ?"; ptn.append(f"%{il}%")
-    if ilce: sql_tn += " AND UPPER(ilce) LIKE ?"; ptn.append(f"%{ilce}%")
-    sql_tn += f" LIMIT {limit} OFFSET {offset}"
-    tn_res = query_db(sql_tn, ptn)
-
-    sonuc = [{"kaynak": "2015mernis", **r} for r in m_res] + \
-            [{"kaynak": "turknet", **r} for r in tn_res] + \
-            [{"kaynak": "tc", **r} for r in tc_res]
-    if sonuc: return jsonify({"durum": "ok", "toplam": len(sonuc), "limit": limit, "offset": offset, "sonuc": sonuc})
-    return jsonify({"hata": "Kayıt yok"}), 404
+    tn_res = query_db(sql_tn+f" LIMIT {limit} OFFSET {offset}", ptn)
+    sonuc = [{"kaynak":"2015mernis",**r} for r in m_res] + [{"kaynak":"turknet",**r} for r in tn_res] + [{"kaynak":"tc",**r} for r in t_res]
+    return jsonify({"durum":"ok","toplam":len(sonuc),"sonuc":sonuc}) if sonuc else (jsonify({"hata":"Kayıt yok"}), 404)
 
 @app.route("/turknet/adsoyad")
-def ep_turknet_adsoyad():
-    ad = request.args.get("ad", "").strip().upper()
-    soyad = request.args.get("soyad", "").strip().upper()
-    il = request.args.get("il", "").strip().upper()
-    ilce = request.args.get("ilce", "").strip().upper()
-    limit = min(int(request.args.get("limit", 20)), 100)
-    if not ad and not soyad: return jsonify({"hata": "ad veya soyad gerekli"}), 400
-    sql = "SELECT * FROM turknet WHERE 1=1"; params = []
-    if ad: sql += " AND UPPER(ad) LIKE ?"; params.append(f"%{ad}%")
-    if soyad: sql += " AND UPPER(soyad) LIKE ?"; params.append(f"%{soyad}%")
-    if il: sql += " AND UPPER(il) LIKE ?"; params.append(f"%{il}%")
-    if ilce: sql += " AND UPPER(ilce) LIKE ?"; params.append(f"%{ilce}%")
-    sql += f" LIMIT {limit}"
-    res = query_db(sql, params)
-    if res: return jsonify({"durum": "ok", "kaynak": "turknet", "toplam": len(res), "sonuc": res})
-    return jsonify({"hata": "Kayıt yok"}), 404
+def ep_tn_ad():
+    ad = request.args.get("ad","").strip().upper(); soyad = request.args.get("soyad","").strip().upper()
+    il = request.args.get("il","").strip().upper(); ilce = request.args.get("ilce","").strip().upper()
+    if not ad and not soyad: return jsonify({"hata":"ad veya soyad gerekli"}), 400
+    sql = "SELECT * FROM turknet WHERE 1=1"; p = []
+    if ad: sql += " AND UPPER(ad) LIKE ?"; p.append(f"%{ad}%")
+    if soyad: sql += " AND UPPER(soyad) LIKE ?"; p.append(f"%{soyad}%")
+    if il: sql += " AND UPPER(il) LIKE ?"; p.append(f"%{il}%")
+    if ilce: sql += " AND UPPER(ilce) LIKE ?"; p.append(f"%{ilce}%")
+    res = query_db(sql+" LIMIT 20", p)
+    return jsonify({"durum":"ok","kaynak":"turknet","toplam":len(res),"sonuc":res}) if res else (jsonify({"hata":"Kayıt yok"}), 404)
 
 @app.route("/telekom/adsoyad")
-def ep_telekom_adsoyad():
-    ad = request.args.get("ad", "").strip().upper()
-    il = request.args.get("il", "").strip().upper()
-    limit = min(int(request.args.get("limit", 20)), 100)
-    if not ad: return jsonify({"hata": "ad gerekli"}), 400
-    sql = "SELECT * FROM telekom WHERE UPPER(adsoyad) LIKE ?"; params = [f"%{ad}%"]
-    if il: sql += " AND UPPER(adres) LIKE ?"; params.append(f"%{il}%")
-    sql += f" LIMIT {limit}"
-    res = query_db(sql, params)
-    if res: return jsonify({"durum": "ok", "kaynak": "telekom", "toplam": len(res), "sonuc": res})
-    return jsonify({"hata": "Kayıt yok"}), 404
+def ep_telekom_ad():
+    ad = request.args.get("ad","").strip().upper(); il = request.args.get("il","").strip().upper()
+    if not ad: return jsonify({"hata":"ad gerekli"}), 400
+    sql = "SELECT * FROM telekom WHERE UPPER(adsoyad) LIKE ?"; p = [f"%{ad}%"]
+    if il: sql += " AND UPPER(adres) LIKE ?"; p.append(f"%{il}%")
+    res = query_db(sql+" LIMIT 20", p)
+    return jsonify({"durum":"ok","kaynak":"telekom","toplam":len(res),"sonuc":res}) if res else (jsonify({"hata":"Kayıt yok"}), 404)
 
 @app.route("/tc-dogrula/<tc>")
-def ep_tc_dogrula(tc): return jsonify({"tc": re.sub(r"\D", "", tc), "gecerli": tc_valid(tc)})
+def ep_tcd(tc): return jsonify({"tc": re.sub(r"\D","",tc), "gecerli": tc_valid(tc)})
 
 @app.route("/iban-dogrula/<iban>")
-def ep_iban_dogrula(iban): return jsonify({"iban": re.sub(r"\s+", "", iban).upper(), "gecerli": iban_valid(iban)})
+def ep_iband(iban): return jsonify({"iban": re.sub(r"\s+","",iban).upper(), "gecerli": iban_valid(iban)})
 
 @app.route("/plaka-il/<il>")
 def ep_plaka_il(il):
-    il = re.sub(r"\D", "", il)
-    if len(il) == 1: il = "0" + il
-    if len(il) != 2: return jsonify({"hata": "İl kodu 1-81"}), 400
+    il = re.sub(r"\D","",il)
+    if len(il) == 1: il = "0"+il
+    if len(il) != 2: return jsonify({"hata":"İl kodu 1-81"}), 400
     res = query_db("SELECT * FROM plaka WHERE plaka LIKE ? LIMIT 200", (f"{il}%",))
     return jsonify({"il_kodu": il, "toplam": len(res), "sonuc": res})
 
 @app.route("/il-ilce/<il>")
 def ep_il_ilce(il):
     il = il.strip().upper(); ilceler = set()
-    for r in query_db("SELECT DISTINCT ilce FROM mernis WHERE UPPER(il) = ?", (il,)):
+    for r in query_db("SELECT DISTINCT ilce FROM mernis WHERE UPPER(il)=?", (il,)):
         if r["ilce"]: ilceler.add(r["ilce"])
-    for r in query_db("SELECT DISTINCT ilce FROM turknet WHERE UPPER(il) = ?", (il,)):
+    for r in query_db("SELECT DISTINCT ilce FROM turknet WHERE UPPER(il)=?", (il,)):
         if r["ilce"]: ilceler.add(r["ilce"])
     return jsonify({"il": il, "ilce_sayisi": len(ilceler), "ilceler": sorted(list(ilceler))})
 
 @app.route("/adres-coz")
-def ep_adres_coz():
-    metin = request.args.get("metin", "").strip()
-    if not metin: return jsonify({"hata": "metin gerekli"}), 400
-    il_list = ["ADANA","ADIYAMAN","AFYON","AĞRI","AMASYA","ANKARA","ANTALYA","ARTVİN","AYDIN","BALIKESİR","BİLECİK","BİNGÖL","BİTLİS","BOLU","BURDUR","BURSA","ÇANAKKALE","ÇANKIRI","ÇORUM","DENİZLİ","DİYARBAKIR","EDİRNE","ELAZIĞ","ERZİNCAN","ERZURUM","ESKİŞEHİR","GAZİANTEP","GİRESUN","GÜMÜŞHANE","HAKKARİ","HATAY","ISPARTA","MERSİN","İSTANBUL","İZMİR","KARS","KASTAMONU","KAYSERİ","KIRKLARELİ","KIRŞEHİR","KOCAELİ","KONYA","KÜTAHYA","MALATYA","MANİSA","KAHRAMANMARAŞ","MARDİN","MUĞLA","MUŞ","NEVŞEHİR","NİĞDE","ORDU","RİZE","SAKARYA","SAMSUN","SİİRT","SİNOP","SİVAS","TEKİRDAĞ","TOKAT","TRABZON","TUNCELİ","ŞANLIURFA","UŞAK","VAN","YOZGAT","ZONGULDAK","AKSARAY","BAYBURT","KARAMAN","KIRIKKALE","BATMAN","ŞIRNAK","BARTIN","ARDAHAN","IĞDIR","YALOVA","KARABÜK","KİLİS","OSMANİYE","DÜZCE"]
+def ep_adres():
+    metin = request.args.get("metin","").strip()
+    if not metin: return jsonify({"hata":"metin gerekli"}), 400
+    iller = ["ADANA","ADIYAMAN","AFYON","AĞRI","AMASYA","ANKARA","ANTALYA","ARTVİN","AYDIN","BALIKESİR","BİLECİK","BİNGÖL","BİTLİS","BOLU","BURDUR","BURSA","ÇANAKKALE","ÇANKIRI","ÇORUM","DENİZLİ","DİYARBAKIR","EDİRNE","ELAZIĞ","ERZİNCAN","ERZURUM","ESKİŞEHİR","GAZİANTEP","GİRESUN","GÜMÜŞHANE","HAKKARİ","HATAY","ISPARTA","MERSİN","İSTANBUL","İZMİR","KARS","KASTAMONU","KAYSERİ","KIRKLARELİ","KIRŞEHİR","KOCAELİ","KONYA","KÜTAHYA","MALATYA","MANİSA","KAHRAMANMARAŞ","MARDİN","MUĞLA","MUŞ","NEVŞEHİR","NİĞDE","ORDU","RİZE","SAKARYA","SAMSUN","SİİRT","SİNOP","SİVAS","TEKİRDAĞ","TOKAT","TRABZON","TUNCELİ","ŞANLIURFA","UŞAK","VAN","YOZGAT","ZONGULDAK","AKSARAY","BAYBURT","KARAMAN","KIRIKKALE","BATMAN","ŞIRNAK","BARTIN","ARDAHAN","IĞDIR","YALOVA","KARABÜK","KİLİS","OSMANİYE","DÜZCE"]
     ust = metin.upper()
-    bulunan_il = next((i for i in il_list if i in ust), None)
+    il = next((i for i in iller if i in ust), None)
     ilce = ""
-    if bulunan_il:
-        for m in re.finditer(r"([A-ZÇĞİÖŞÜa-zçğıöşü ]+?)\s*/\s*" + re.escape(bulunan_il), ust):
+    if il:
+        for m in re.finditer(r"([A-ZÇĞİÖŞÜa-zçğıöşü ]+?)\s*/\s*"+re.escape(il), ust):
             ilce = m.group(1).strip().split()[-1]; break
-    return jsonify({"metin": metin, "il": bulunan_il, "ilce": ilce})
+    return jsonify({"metin": metin, "il": il, "ilce": ilce})
 
+# OSINT
 @app.route("/osint/ip/<ip>")
-def ep_osint_ip(ip): return jsonify({"durum": "ok", "sonuc": ip_info(ip)})
-
+def ep_o_ip(ip): return jsonify({"durum":"ok","sonuc":ip_info(ip)})
 @app.route("/osint/dns/<domain>")
-def ep_osint_dns(domain):
-    rtype = request.args.get("type", "A").upper()
-    if rtype not in ("A", "AAAA", "MX", "TXT", "NS", "CNAME", "SOA"): rtype = "A"
-    return jsonify({"durum": "ok", "sonuc": dns_lookup(domain, rtype)})
-
+def ep_o_dns(domain):
+    rt = request.args.get("type","A").upper()
+    if rt not in ("A","AAAA","MX","TXT","NS","CNAME","SOA"): rt = "A"
+    return jsonify({"durum":"ok","sonuc":dns_lookup(domain, rt)})
 @app.route("/osint/dns-full/<domain>")
-def ep_osint_dns_full(domain): return jsonify({"durum": "ok", "sonuc": dns_full(domain)})
-
+def ep_o_dnsf(domain): return jsonify({"durum":"ok","sonuc":dns_full(domain)})
 @app.route("/osint/whois/<domain>")
-def ep_osint_whois(domain): return jsonify({"durum": "ok", "sonuc": whois_rdap(domain)})
-
+def ep_o_whois(domain): return jsonify({"durum":"ok","sonuc":whois_rdap(domain)})
 @app.route("/osint/domain-yas/<domain>")
-def ep_osint_domain_yas(domain): return jsonify({"durum": "ok", "sonuc": domain_yas(domain)})
-
+def ep_o_dyas(domain): return jsonify({"durum":"ok","sonuc":domain_yas(domain)})
 @app.route("/osint/email/<email>")
-def ep_osint_email(email): return jsonify({"durum": "ok", "sonuc": email_breach(email)})
-
+def ep_o_email(email): return jsonify({"durum":"ok","sonuc":email_breach(email)})
 @app.route("/osint/email-format/<email>")
-def ep_osint_email_format(email): return jsonify({"durum": "ok", "sonuc": email_format(email)})
-
+def ep_o_efmt(email): return jsonify({"durum":"ok","sonuc":email_format(email)})
 @app.route("/osint/photo", methods=["POST"])
-def ep_osint_photo():
-    if "file" not in request.files: return jsonify({"hata": "Dosya yok"}), 400
+def ep_o_photo():
+    if "file" not in request.files: return jsonify({"hata":"Dosya yok"}), 400
     f = request.files["file"]
-    if f.filename == "": return jsonify({"hata": "Boş dosya"}), 400
-    return jsonify({"durum": "ok", "sonuc": photo_osint(f.read(), f.filename)})
-
+    if f.filename == "": return jsonify({"hata":"Boş dosya"}), 400
+    return jsonify({"durum":"ok","sonuc":photo_osint(f.read(), f.filename)})
 @app.route("/osint/gsm-tasiyici/<gsm>")
-def ep_osint_gsm(gsm): return jsonify({"durum": "ok", "sonuc": gsm_operator(gsm)})
-
+def ep_o_gsm(gsm): return jsonify({"durum":"ok","sonuc":gsm_operator(gsm)})
 @app.route("/osint/url")
-def ep_osint_url():
-    u = request.args.get("u", "").strip()
-    if not u: return jsonify({"hata": "u gerekli"}), 400
-    return jsonify({"durum": "ok", "sonuc": url_info(u)})
-
+def ep_o_url():
+    u = request.args.get("u","").strip()
+    if not u: return jsonify({"hata":"u gerekli"}), 400
+    return jsonify({"durum":"ok","sonuc":url_info(u)})
 @app.route("/osint/cert/<domain>")
-def ep_osint_cert(domain): return jsonify({"durum": "ok", "sonuc": ssl_zincir(domain)})
-
+def ep_o_cert(domain): return jsonify({"durum":"ok","sonuc":ssl_zincir(domain)})
 @app.route("/osint/subdomain/<domain>")
-def ep_osint_sub(domain): return jsonify({"durum": "ok", "sonuc": subdomains_crtsh(domain)})
-
+def ep_o_sub(domain): return jsonify({"durum":"ok","sonuc":subdomains_crtsh(domain)})
 @app.route("/osint/domain-breach/<domain>")
-def ep_osint_dbreach(domain): return jsonify({"durum": "ok", "sonuc": domain_breach(domain)})
-
+def ep_o_dbr(domain): return jsonify({"durum":"ok","sonuc":domain_breach(domain)})
 @app.route("/osint/abuse/<ip>")
-def ep_osint_abuse(ip): return jsonify({"durum": "ok", "sonuc": abuse_check(ip)})
-
+def ep_o_abuse(ip): return jsonify({"durum":"ok","sonuc":abuse_check(ip)})
 @app.route("/osint/http-metot/<path:url>")
-def ep_osint_http(url): return jsonify({"durum": "ok", "sonuc": http_metot(url)})
-
+def ep_o_http(url): return jsonify({"durum":"ok","sonuc":http_metot(url)})
 @app.route("/osint/robots/<domain>")
-def ep_osint_robots(domain): return jsonify({"durum": "ok", "sonuc": robots_txt(domain)})
-
+def ep_o_rob(domain): return jsonify({"durum":"ok","sonuc":robots_txt(domain)})
 @app.route("/osint/sitemap/<domain>")
-def ep_osint_sitemap(domain): return jsonify({"durum": "ok", "sonuc": sitemap_xml(domain)})
-
+def ep_o_sm(domain): return jsonify({"durum":"ok","sonuc":sitemap_xml(domain)})
 @app.route("/osint/technology/<domain>")
-def ep_osint_tech(domain): return jsonify({"durum": "ok", "sonuc": technology(domain)})
-
+def ep_o_tech(domain): return jsonify({"durum":"ok","sonuc":technology(domain)})
 @app.route("/osint/social-meta")
-def ep_osint_social_meta():
-    u = request.args.get("url", "").strip()
-    if not u: return jsonify({"hata": "url gerekli"}), 400
-    return jsonify({"durum": "ok", "sonuc": social_meta(u)})
-
+def ep_o_soc():
+    u = request.args.get("url","").strip()
+    if not u: return jsonify({"hata":"url gerekli"}), 400
+    return jsonify({"durum":"ok","sonuc":social_meta(u)})
 @app.route("/osint/wayback/<domain>")
-def ep_osint_wayback(domain): return jsonify({"durum": "ok", "sonuc": wayback(domain)})
-
+def ep_o_wb(domain): return jsonify({"durum":"ok","sonuc":wayback(domain)})
 @app.route("/osint/reverse-whois/<email>")
-def ep_osint_rwhois(email): return jsonify({"durum": "ok", "sonuc": reverse_whois(email)})
-
+def ep_o_rwho(email): return jsonify({"durum":"ok","sonuc":reverse_whois(email)})
 @app.route("/osint/ip-bulk", methods=["POST"])
-def ep_osint_ip_bulk():
+def ep_o_ipb():
     data = request.json or {}
     ipler = data.get("ipler", [])
-    if not isinstance(ipler, list) or not ipler: return jsonify({"hata": "ipler listesi gerekli"}), 400
-    return jsonify({"durum": "ok", "toplam": len(ipler[:50]), "sonuc": {ip: ip_info(ip) for ip in ipler[:50]}})
-
-@app.route("/telegram")
-def page_telegram():
-    html = """<!DOCTYPE html>
-<html lang="tr">
-<head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>WROX - Telegram</title>
-<style>
-*{margin:0;padding:0;box-sizing:border-box;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif}
-body{background:#000;color:#fff;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:20px}
-.box{background:#0a0a0a;border:1px solid #1a1a1a;border-radius:20px;padding:32px;max-width:420px;width:100%;text-align:center}
-.logo{font-size:28px;font-weight:900;letter-spacing:5px;background:linear-gradient(90deg,#00d4ff,#a855f7,#ec4899);-webkit-background-clip:text;-webkit-text-fill-color:transparent;margin-bottom:6px}
-.sub{font-size:11px;color:#555;letter-spacing:2px;margin-bottom:26px}
-.tg-btn{display:flex;align-items:center;justify-content:center;gap:10px;width:100%;padding:16px;border-radius:14px;background:linear-gradient(135deg,#229ED9,#1c7fb0);color:#fff;text-decoration:none;font-weight:800;font-size:15px;margin-bottom:12px;border:none;cursor:pointer}
-textarea,input{width:100%;padding:12px;border-radius:10px;border:1px solid #222;background:#000;color:#fff;font-size:14px;outline:none;margin-bottom:10px}
-.send-btn{width:100%;padding:14px;border-radius:12px;border:none;background:#fff;color:#000;font-weight:800;font-size:14px;cursor:pointer}
-.msg{margin-top:12px;font-size:13px;color:#4ade80;min-height:18px}
-</style>
-</head>
-<body>
-<div class="box">
-  <div class="logo">WROX</div>
-  <div class="sub">TELEGRAM İLETİŞİM</div>
-  <a class="tg-btn" href="https://t.me/TELEGRAM_USERNAME_BURAYA" target="_blank">✈️ DM Aç</a>
-  <div style="margin-top:18px;text-align:left">
-    <textarea id="mesaj" rows="3" placeholder="Mesajını yaz..."></textarea>
-    <input id="isim" placeholder="Adın (opsiyonel)">
-    <button class="send-btn" onclick="gonder()">Mesajı Gönder ➤</button>
-    <div class="msg" id="msg"></div>
-  </div>
-</div>
-<script>
-async function gonder() {
-  const mesaj = document.getElementById("mesaj").value.trim();
-  const isim = document.getElementById("isim").value.trim();
-  const m = document.getElementById("msg");
-  if (!mesaj) { m.textContent = "Mesaj boş"; return; }
-  m.textContent = "⏳ Gönderiliyor...";
-  const r = await fetch("/api/telegram-gonder", {
-    method: "POST", headers: {"Content-Type": "application/json"},
-    body: JSON.stringify({mesaj, isim})
-  });
-  const d = await r.json();
-  m.textContent = d.durum === "ok" ? "✅ Gönderildi!" : "❌ " + d.hata;
-}
-</script>
-</body>
-</html>"""
-    return html.replace("TELEGRAM_USERNAME_BURAYA", TELEGRAM_USERNAME)
-
-@app.route("/api/telegram-gonder", methods=["POST"])
-def ep_tg_gonder():
-    data = request.json or {}
-    mesaj = data.get("mesaj", "").strip()
-    isim = data.get("isim", "").strip()
-    if not mesaj: return jsonify({"hata": "mesaj gerekli"}), 400
-    ip = request.headers.get("X-Forwarded-For", request.remote_addr).split(",")[0].strip()
-    text = f"📩 <b>Yeni Mesaj</b>\n\n👤 <b>İsim:</b> {isim or 'Bilinmiyor'}\n🌐 <b>IP:</b> <code>{ip}</code>\n\n💬 {mesaj}"
-    try:
-        r = requests.post(f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage",
-                          json={"chat_id": ADMIN_CHAT_ID, "text": text, "parse_mode": "HTML"}, timeout=15)
-        j = r.json()
-        if j.get("ok"): return jsonify({"durum": "ok", "mesaj": "Telegram'a gönderildi"})
-        return jsonify({"hata": j.get("description", "Telegram hatası")}), 500
-    except Exception as e: return jsonify({"hata": str(e)}), 500
-
-@app.route("/docs")
-def api_docs():
-    conn = sqlite3.connect(DB_PATH); c = conn.cursor()
-    try:
-        stats = {tbl: c.execute(f"SELECT count(*) FROM {tbl}").fetchone()[0] for tbl in ["plaka", "tc", "gsm_tc", "telekom", "mernis", "turknet"]}
-    except: stats = {}
-    conn.close()
-
-    def stat_card(name, count):
-        return f'<div class="stat"><b>{count:,}</b><small>{name}</small></div>'
-
-    def card(title, desc, endpoint, full_url, inputs, btn_call, is_file=False):
-        if is_file:
-            inp_html = '<input type="file" id="fileIn" accept="image/*">'
-            btn_call = "testPhoto()"
-        else:
-            inp_html = "".join([f'<input id="{i[0]}" placeholder="{i[1]}" value="{i[2]}">' for i in inputs])
-        return f'''
-        <div class="card">
-          <h2>{title}</h2>
-          <div class="desc">{desc}</div>
-          <div class="url-box">
-            <span class="ep">{endpoint}</span>
-            <a class="full-url" href="{full_url}" target="_blank">{full_url}</a>
-          </div>
-          <div class="test-box">{inp_html}<button onclick="{btn_call}">Test Et</button></div>
-          <div class="res-box"></div>
-        </div>'''
-
-    cards = ""
-    cards += card("🔍 TC Sorgu", "TC ile birleşik tüm kayıtlar.", "GET /tc/&lt;TC&gt;", "https://wrox-api.onrender.com/tc/18445070762", [("tcIn","TC","18445070762")], "test('/tc/'+tcIn.value)")
-    cards += card("👤 Ad Soyad + İl/İlçe", "Filtreli arama.", "GET /adsoyad?ad=&amp;il=", "https://wrox-api.onrender.com/adsoyad?ad=ahmet&il=adana", [("adIn","Ad","ahmet"),("soyadIn","Soyad","aydoğdu"),("ilIn","İl","adana")], "test('/adsoyad?ad='+encodeURIComponent(adIn.value)+'&soyad='+encodeURIComponent(soyadIn.value)+'&il='+encodeURIComponent(ilIn.value))")
-    cards += card("🚗 Plaka", "Plaka sorgu.", "GET /plaka/&lt;PLAKA&gt;", "https://wrox-api.onrender.com/plaka/34KG4978", [("plakaIn","Plaka","34KG4978")], "test('/plaka/'+plakaIn.value)")
-    cards += card("📱 GSM → TC", "Telefondan TC.", "GET /gsmtc/&lt;GSM&gt;", "https://wrox-api.onrender.com/gsmtc/5327151653", [("gsmIn","GSM","5327151653")], "test('/gsmtc/'+gsmIn.value)")
-    cards += card("📞 TC → GSM", "TC'den GSM.", "GET /tcgsm/&lt;TC&gt;", "https://wrox-api.onrender.com/tcgsm/18445070762", [("tcgsmIn","TC","18445070762")], "test('/tcgsm/'+tcgsmIn.value)")
-    cards += card("📂 2015 Mernis", "Mernis kaydı.", "GET /2015mernis/tc/&lt;TC&gt;", "https://wrox-api.onrender.com/2015mernis/tc/18445070762", [("mIn","TC","18445070762")], "test('/2015mernis/tc/'+mIn.value)")
-    cards += card("🌐 TürkNet", "TürkNet kaydı.", "GET /turknet/tc/&lt;TC&gt;", "https://wrox-api.onrender.com/turknet/tc/10003416746", [("tnIn","TC","10003416746")], "test('/turknet/tc/'+tnIn.value)")
-    cards += card("✅ TC Doğrula", "TC doğrulama.", "GET /tc-dogrula/&lt;TC&gt;", "https://wrox-api.onrender.com/tc-dogrula/18445070762", [("tcdIn","TC","18445070762")], "test('/tc-dogrula/'+tcdIn.value)")
-    cards += card("✅ IBAN Doğrula", "IBAN doğrulama.", "GET /iban-dogrula/&lt;IBAN&gt;", "https://wrox-api.onrender.com/iban-dogrula/TR330006100519786457841326", [("ibanIn","IBAN","TR330006100519786457841326")], "test('/iban-dogrula/'+ibanIn.value)")
-    cards += card("🚗 Plaka İl", "İl koduna göre plakalar.", "GET /plaka-il/&lt;il&gt;", "https://wrox-api.onrender.com/plaka-il/34", [("ilIn2","İl Kodu","34")], "test('/plaka-il/'+ilIn2.value)")
-    cards += card("📍 İl-İlçe", "İldeki ilçeler.", "GET /il-ilce/&lt;il&gt;", "https://wrox-api.onrender.com/il-ilce/ADANA", [("ilceIn","İl","ADANA")], "test('/il-ilce/'+ilceIn.value)")
-    cards += card("🔎 Adres Çöz", "Serbest adresten il/ilçe.", "GET /adres-coz?metin=", "https://wrox-api.onrender.com/adres-coz?metin=Kadıköy/İSTANBUL", [("adresIn","Adres","Kadıköy/İSTANBUL")], "test('/adres-coz?metin='+encodeURIComponent(adresIn.value))")
-    cards += card("🌍 OSINT IP", "IP konum/sağlayıcı.", "GET /osint/ip/&lt;IP&gt;", "https://wrox-api.onrender.com/osint/ip/8.8.8.8", [("ipIn","IP","8.8.8.8")], "test('/osint/ip/'+ipIn.value)")
-    cards += card("🔎 OSINT DNS", "DNS kaydı.", "GET /osint/dns/&lt;domain&gt;", "https://wrox-api.onrender.com/osint/dns/google.com", [("dIn","Domain","google.com")], "test('/osint/dns/'+dIn.value)")
-    cards += card("🔎 OSINT DNS Full", "A/AAAA/MX/TXT/NS/SOA.", "GET /osint/dns-full/&lt;domain&gt;", "https://wrox-api.onrender.com/osint/dns-full/google.com", [("dfIn","Domain","google.com")], "test('/osint/dns-full/'+dfIn.value)")
-    cards += card("📄 OSINT Whois", "Domain kayıt bilgisi.", "GET /osint/whois/&lt;domain&gt;", "https://wrox-api.onrender.com/osint/whois/google.com", [("wIn","Domain","google.com")], "test('/osint/whois/'+wIn.value)")
-    cards += card("⏳ Domain Yaşı", "Domain yaşı (RDAP).", "GET /osint/domain-yas/&lt;domain&gt;", "https://wrox-api.onrender.com/osint/domain-yas/google.com", [("dyIn","Domain","google.com")], "test('/osint/domain-yas/'+dyIn.value)")
-    cards += card("📧 E-posta Sızıntı", "HIBP breach.", "GET /osint/email/&lt;email&gt;", "https://wrox-api.onrender.com/osint/email/test@example.com", [("eIn","E-posta","test@example.com")], "test('/osint/email/'+eIn.value)")
-    cards += card("📧 E-posta Format", "Format + MX kontrol.", "GET /osint/email-format/&lt;email&gt;", "https://wrox-api.onrender.com/osint/email-format/test@example.com", [("efIn","E-posta","test@example.com")], "test('/osint/email-format/'+efIn.value)")
-    cards += card("📸 Fotoğraf OSINT", "EXIF + GPS + ters arama linkleri.", "POST /osint/photo", "https://wrox-api.onrender.com/osint/photo", [], "testPhoto()", is_file=True)
-    cards += card("📞 GSM Operatör", "Numara operatörü.", "GET /osint/gsm-tasiyici/&lt;GSM&gt;", "https://wrox-api.onrender.com/osint/gsm-tasiyici/5327151653", [("gsmOpIn","GSM","5327151653")], "test('/osint/gsm-tasiyici/'+gsmOpIn.value)")
-    cards += card("🌐 URL Bilgi", "Title/desc/favicon.", "GET /osint/url?u=", "https://wrox-api.onrender.com/osint/url?u=google.com", [("urlIn","URL","google.com")], "test('/osint/url?u='+encodeURIComponent(urlIn.value))")
-    cards += card("🔐 SSL Zincir", "SSL sertifika detayları.", "GET /osint/cert/&lt;domain&gt;", "https://wrox-api.onrender.com/osint/cert/google.com", [("certIn","Domain","google.com")], "test('/osint/cert/'+certIn.value)")
-    cards += card("🧭 Subdomain", "CRT.sh subdomain.", "GET /osint/subdomain/&lt;domain&gt;", "https://wrox-api.onrender.com/osint/subdomain/google.com", [("subIn","Domain","google.com")], "test('/osint/subdomain/'+subIn.value)")
-    cards += card("📧 Domain Breach", "HIBP domain sızıntı.", "GET /osint/domain-breach/&lt;domain&gt;", "https://wrox-api.onrender.com/osint/domain-breach/adobe.com", [("dbIn","Domain","adobe.com")], "test('/osint/domain-breach/'+dbIn.value)")
-    cards += card("🛡 AbuseIPDB", "IP abuse (key gerekir).", "GET /osint/abuse/&lt;ip&gt;", "https://wrox-api.onrender.com/osint/abuse/8.8.8.8", [("abIn","IP","8.8.8.8")], "test('/osint/abuse/'+abIn.value)")
-    cards += card("🛠 HTTP Metot", "OPTIONS metotları.", "GET /osint/http-metot/&lt;url&gt;", "https://wrox-api.onrender.com/osint/http-metot/google.com", [("hmIn","URL","google.com")], "test('/osint/http-metot/'+hmIn.value)")
-    cards += card("🤖 Robots.txt", "robots.txt içeriği.", "GET /osint/robots/&lt;domain&gt;", "https://wrox-api.onrender.com/osint/robots/google.com", [("robIn","Domain","google.com")], "test('/osint/robots/'+robIn.value)")
-    cards += card("🗺 Sitemap.xml", "Sitemap URL listesi.", "GET /osint/sitemap/&lt;domain&gt;", "https://wrox-api.onrender.com/osint/sitemap/google.com", [("smIn","Domain","google.com")], "test('/osint/sitemap/'+smIn.value)")
-    cards += card("🧠 Teknoloji Tespiti", "WordPress/Shopify/Cloudflare.", "GET /osint/technology/&lt;domain&gt;", "https://wrox-api.onrender.com/osint/technology/google.com", [("techIn","Domain","google.com")], "test('/osint/technology/'+techIn.value)")
-    cards += card("🔗 Social Meta", "OpenGraph / Twitter Card.", "GET /osint/social-meta?url=", "https://wrox-api.onrender.com/osint/social-meta?url=google.com", [("socialIn","URL","google.com")], "test('/osint/social-meta?url='+encodeURIComponent(socialIn.value))")
-    cards += card("🕰 Wayback", "Wayback Machine snapshot.", "GET /osint/wayback/&lt;domain&gt;", "https://wrox-api.onrender.com/osint/wayback/google.com", [("wbIn","Domain","google.com")], "test('/osint/wayback/'+wbIn.value)")
-    cards += card("🔁 Reverse Whois", "E-posta ile domain arama.", "GET /osint/reverse-whois/&lt;email&gt;", "https://wrox-api.onrender.com/osint/reverse-whois/test@example.com", [("rwIn","E-posta","test@example.com")], "test('/osint/reverse-whois/'+rwIn.value)")
-    cards += card("✈️ Telegram DM", "Mesaj gönder veya @exercan'a DM aç.", "GET /telegram", "https://wrox-api.onrender.com/telegram", [], "location.href='/telegram'")
-    cards += card("📊 Stats", "Kayıt sayıları.", "GET /stats", "https://wrox-api.onrender.com/stats", [], "test('/stats')")
-    cards += card("❤️ Health", "API sağlık.", "GET /health", "https://wrox-api.onrender.com/health", [], "test('/health')")
-
-    codes = '''
-    <div class="code-card">
-      <div class="code-head"><h3>🐍 Python requests Örneği</h3><button class="copy-btn" onclick="copyCode(this)">Kopyala</button></div>
-<pre>import requests
-BASE = "https://wrox-api.onrender.com"
-
-print(requests.get(f"{BASE}/tc/18445070762").json())
-print(requests.get(f"{BASE}/adsoyad", params={"ad":"ahmet","il":"adana"}).json())
-print(requests.get(f"{BASE}/plaka/34KG4978").json())
-print(requests.get(f"{BASE}/gsmtc/5327151653").json())
-print(requests.get(f"{BASE}/tcgsm/18445070762").json())
-print(requests.get(f"{BASE}/2015mernis/tc/18445070762").json())
-print(requests.get(f"{BASE}/turknet/tc/10003416746").json())
-print(requests.get(f"{BASE}/stats").json())</pre>
-    </div>
-    <div class="code-card">
-      <div class="code-head"><h3>💻 cURL Örnekleri</h3><button class="copy-btn" onclick="copyCode(this)">Kopyala</button></div>
-<pre>curl "https://wrox-api.onrender.com/tc/18445070762"
-curl "https://wrox-api.onrender.com/adsoyad?ad=ahmet&il=adana"
-curl "https://wrox-api.onrender.com/plaka/34KG4978"
-curl "https://wrox-api.onrender.com/gsmtc/5327151653"
-curl "https://wrox-api.onrender.com/tcgsm/18445070762"
-curl "https://wrox-api.onrender.com/stats"</pre>
-    </div>
-    <div class="code-card">
-      <div class="code-head"><h3>⚡ JavaScript (fetch) Örneği</h3><button class="copy-btn" onclick="copyCode(this)">Kopyala</button></div>
-<pre>const BASE = "https://wrox-api.onrender.com";
-
-async function tcSorgu(tc) {
-  const r = await fetch(`${BASE}/tc/${tc}`);
-  console.log(await r.json());
-}
-
-async function plaka(plaka) {
-  const r = await fetch(`${BASE}/plaka/${plaka}`);
-  console.log(await r.json());
-}
-
-tcSorgu("18445070762");</pre>
-    </div>
-    <div class="code-card">
-      <div class="code-head"><h3>🌐 HTML Form Örneği</h3><button class="copy-btn" onclick="copyCode(this)">Kopyala</button></div>
-<pre>&lt;!DOCTYPE html&gt;
-&lt;html&gt;
-&lt;body&gt;
-  &lt;input id="tc" placeholder="TC"&gt;
-  &lt;button onclick="sorgula()"&gt;Sorgula&lt;/button&gt;
-  &lt;pre id="sonuc"&gt;&lt;/pre&gt;
-  &lt;script&gt;
-    async function sorgula() {
-      const tc = document.getElementById("tc").value;
-      const res = await fetch("https://wrox-api.onrender.com/tc/" + tc);
-      const data = await res.json();
-      document.getElementById("sonuc").textContent = JSON.stringify(data, null, 2);
-    }
-  &lt;/script&gt;
-&lt;/body&gt;
-&lt;/html&gt;</pre>
-    </div>
-    <div class="code-card">
-      <div class="code-head"><h3>🤖 Telegram Bot Örneği</h3><button class="copy-btn" onclick="copyCode(this)">Kopyala</button></div>
-<pre>import requests
-from telegram import Update
-from telegram.ext import Application, CommandHandler, ContextTypes
-
-API = "https://wrox-api.onrender.com"
-TOKEN = "BOT_TOKEN_BURAYA"
-
-async def tc_sorgu(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
-    tc = update.message.text.strip()
-    r = requests.get(f"{API}/tc/{tc}", timeout=20).json()
-    if r.get("durum") == "ok":
-        await update.message.reply_text(str(r)[:4000])
-    else:
-        await update.message.reply_text("Kayıt yok")
-
-app = Application.builder().token(TOKEN).build()
-app.add_handler(CommandHandler("tc", tc_sorgu))
-app.run_polling()</pre>
-    </div>'''
-
-    return f"""<!DOCTYPE html>
-<html lang="tr">
-<head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>WROX API - Dokümantasyon & OSINT</title>
-<style>
-*{{margin:0;padding:0;box-sizing:border-box;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif}}
-body{{background:#000;color:#fff;line-height:1.6}}
-.top{{position:sticky;top:0;background:#0a0a0a;border-bottom:1px solid #1a1a1a;padding:16px 20px;display:flex;justify-content:space-between;align-items:center;z-index:10}}
-.top h1{{font-size:18px;letter-spacing:3px;font-weight:800}}
-.top span{{font-size:11px;color:#666;background:#111;padding:4px 10px;border-radius:6px;border:1px solid #222}}
-.wrap{{max-width:900px;margin:0 auto;padding:24px 16px 60px}}
-.stats{{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin-bottom:28px}}
-.stat{{background:#0a0a0a;border:1px solid #1a1a1a;border-radius:12px;padding:14px;text-align:center}}
-.stat b{{display:block;font-size:20px;color:#fff}}
-.stat small{{font-size:10px;color:#555;letter-spacing:1px;text-transform:uppercase}}
-.card{{background:#0a0a0a;border:1px solid #1a1a1a;border-radius:14px;padding:20px;margin-bottom:16px}}
-.card h2{{font-size:15px;margin-bottom:6px;color:#fff}}
-.desc{{font-size:13px;color:#888;margin-bottom:12px}}
-.url-box{{display:flex;gap:8px;align-items:center;margin-bottom:10px;flex-wrap:wrap}}
-.ep{{display:inline-block;background:#111;border:1px solid #222;color:#4ade80;font-family:monospace;font-size:12px;padding:6px 10px;border-radius:6px;word-break:break-all}}
-.full-url{{display:block;color:#60a5fa;font-family:monospace;font-size:11px;text-decoration:none;margin-top:4px;word-break:break-all}}
-.full-url:hover{{text-decoration:underline}}
-.test-box{{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}}
-.test-box input{{flex:1;min-width:160px;padding:10px 12px;border-radius:8px;border:1px solid #222;background:#000;color:#fff;font-size:13px;outline:none}}
-.test-box input[type=file]{{padding:8px}}
-.test-box button{{padding:10px 16px;border-radius:8px;border:none;background:#fff;color:#000;font-weight:700;font-size:13px;cursor:pointer}}
-.test-box button:active{{transform:scale(.97)}}
-.res-box{{margin-top:10px;padding:12px;border-radius:8px;background:#000;border:1px solid #1a1a1a;font-family:monospace;font-size:11px;color:#aaa;white-space:pre-wrap;word-break:break-word;max-height:220px;overflow:auto;display:none}}
-.res-box.show{{display:block}}
-.code-card{{background:#0a0a0a;border:1px solid #1a1a1a;border-radius:14px;padding:16px;margin-bottom:14px}}
-.code-head{{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}}
-.code-head h3{{font-size:14px;font-weight:700}}
-.copy-btn{{background:#161616;border:1px solid #2a2a2a;color:#aaa;font-size:11px;padding:5px 12px;border-radius:6px;cursor:pointer}}
-pre{{background:#000;border:1px solid #1a1a1a;border-radius:10px;padding:14px;font-family:monospace;font-size:11px;color:#bbb;overflow-x:auto;white-space:pre-wrap;word-break:break-word;max-height:300px}}
-</style>
-</head>
-<body>
-<div class="top"><h1>WROX API</h1><span>DOKÜMANTASYON & OSINT</span></div>
-<div class="wrap">
-  <div class="stats">
-    {stat_card("Plaka", stats.get("plaka",0))}
-    {stat_card("TC Bilgi", stats.get("tc",0))}
-    {stat_card("GSM → TC", stats.get("gsm_tc",0))}
-    {stat_card("2015 Mernis", stats.get("mernis",0))}
-    {stat_card("TürkNet", stats.get("turknet",0))}
-    {stat_card("Telekom", stats.get("telekom",0))}
-  </div>
-  {cards}
-  {codes}
-</div>
-<script>
-async function test(path) {{
-  const box = event.target.closest(".card").querySelector(".res-box");
-  box.classList.add("show");
-  box.textContent = "⏳ Sorgulanıyor...";
-  try {{
-    const res = await fetch(path);
-    box.textContent = JSON.stringify(await res.json(), null, 2);
-  }} catch (e) {{ box.textContent = "❌ " + e.message; }}
-}}
-
-async function testPhoto() {{
-  const card = event.target.closest(".card");
-  const box = card.querySelector(".res-box");
-  const fileIn = document.getElementById("fileIn");
-  if (!fileIn || !fileIn.files.length) return alert("Fotoğraf seç");
-  box.classList.add("show");
-  box.textContent = "⏳ Analiz ediliyor...";
-  const fd = new FormData();
-  fd.append("file", fileIn.files[0]);
-  try {{
-    const res = await fetch("/osint/photo", {{ method: "POST", body: fd }});
-    box.textContent = JSON.stringify(await res.json(), null, 2);
-  }} catch (e) {{ box.textContent = "❌ " + e.message; }}
-}}
-
-function copyCode(btn) {{
-  const pre = btn.closest(".code-card").querySelector("pre");
-  navigator.clipboard.writeText(pre.innerText).then(() => {{
-    btn.textContent = "Kopyalandı ✓";
-    setTimeout(() => btn.textContent = "Kopyala", 1500);
-  }});
-}}
-</script>
-</body>
-</html>"""
+    if not isinstance(ipler, list) or not ipler: return jsonify({"hata":"ipler gerekli"}), 400
+    return jsonify({"durum":"ok","toplam":len(ipler[:50]),"sonuc":{ip: ip_info(ip) for ip in ipler[:50]}})
 
 @app.route("/stats")
 def ep_stats():
     conn = sqlite3.connect(DB_PATH); c = conn.cursor()
-    stats = {tbl: c.execute(f"SELECT count(*) FROM {tbl}").fetchone()[0] for tbl in ["plaka", "tc", "gsm_tc", "telekom", "mernis", "turknet"]}
+    stats = {t: c.execute(f"SELECT count(*) FROM {t}").fetchone()[0] for t in ["plaka","tc","gsm_tc","telekom","mernis","turknet"]}
     conn.close(); return jsonify(stats)
 
 @app.route("/health")
-def ep_health(): return jsonify({"durum": "ok", "mesaj": "WROX API çalışıyor"})
+def ep_health(): return jsonify({"durum":"ok","mesaj":"WROX API çalışıyor"})
 
 @app.route("/ip")
 def ep_ip():
     ip = request.headers.get("X-Forwarded-For", request.remote_addr)
     if "," in ip: ip = ip.split(",")[0].strip()
-    return jsonify({"durum": "ok", "ip": ip, "user_agent": request.headers.get("User-Agent", "")})
+    return jsonify({"durum":"ok","ip":ip,"user_agent":request.headers.get("User-Agent","")})
+
+@app.route("/docs")
+def ep_docs():
+    return """<!DOCTYPE html><html><head><meta charset="UTF-8"><title>WROX API</title>
+<style>body{background:#000;color:#fff;font-family:sans-serif;padding:40px}h1{letter-spacing:3px}a{color:#4ade80;text-decoration:none;display:block;margin:8px 0}</style></head>
+<body><h1>WROX API</h1>
+<a href="/tc/18445070762">/tc/&lt;TC&gt;</a>
+<a href="/adsoyad?ad=ahmet&il=adana">/adsoyad?ad=&amp;il=</a>
+<a href="/plaka/34KG4978">/plaka/&lt;PLAKA&gt;</a>
+<a href="/gsmtc/5327151653">/gsmtc/&lt;GSM&gt;</a>
+<a href="/tcgsm/18445070762">/tcgsm/&lt;TC&gt;</a>
+<a href="/2015mernis/tc/18445070762">/2015mernis/tc/&lt;TC&gt;</a>
+<a href="/turknet/tc/10003416746">/turknet/tc/&lt;TC&gt;</a>
+<a href="/stats">/stats</a>
+<a href="/telegram">/telegram</a>
+</body></html>"""
+
+@app.route("/telegram")
+def ep_tg():
+    html = """<!DOCTYPE html><html><head><meta charset="UTF-8"><title>Telegram</title>
+<style>body{background:#000;color:#fff;font-family:sans-serif;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:20px}
+.box{background:#0a0a0a;border:1px solid #1a1a1a;border-radius:20px;padding:32px;max-width:420px;width:100%;text-align:center}
+.logo{font-size:28px;font-weight:900;letter-spacing:5px;background:linear-gradient(90deg,#00d4ff,#a855f7,#ec4899);-webkit-background-clip:text;-webkit-text-fill-color:transparent}
+.tg-btn{display:flex;align-items:center;justify-content:center;gap:10px;width:100%;padding:16px;border-radius:14px;background:linear-gradient(135deg,#229ED9,#1c7fb0);color:#fff;text-decoration:none;font-weight:800;font-size:15px;margin:20px 0}
+</style></head><body><div class="box"><div class="logo">WROX</div>
+<a class="tg-btn" href="https://t.me/TELEGRAM_USERNAME_BURAYA" target="_blank">✈️ DM Aç</a>
+</div></body></html>"""
+    return html.replace("TELEGRAM_USERNAME_BURAYA", TELEGRAM_USERNAME)
 
 @app.route("/")
-def home():
-    return "<body style='background:#000;color:#fff;font-family:sans-serif;padding:40px'><h1>WROX API</h1><p><a href='/docs' style='color:#4ade80'>/docs</a> | <a href='/telegram' style='color:#229ED9'>/telegram</a> | <a href='/stats' style='color:#4ade80'>/stats</a></p></body>"
+def ep_home():
+    return "<body style='background:#000;color:#fff;font-family:sans-serif;padding:40px'><h1>WROX API</h1><p><a href='/docs' style='color:#4ade80'>/docs</a></p></body>"
+
+# =========================================================
+# 3. BOT (TELEGRAM)
+# =========================================================
+def bdb():
+    conn = sqlite3.connect(BOT_DB_PATH); conn.row_factory = sqlite3.Row; return conn
+
+def init_bot():
+    c = bdb().cursor()
+    c.execute("CREATE TABLE IF NOT EXISTS users (uid INTEGER PRIMARY KEY, username TEXT, first_name TEXT, joined TEXT, banned INTEGER DEFAULT 0)")
+    c.execute("CREATE TABLE IF NOT EXISTS admins (uid INTEGER PRIMARY KEY)")
+    c.execute("CREATE TABLE IF NOT EXISTS channels (id INTEGER PRIMARY KEY AUTOINCREMENT, chat_id TEXT, title TEXT, link TEXT)")
+    c.execute("CREATE TABLE IF NOT EXISTS stats (tip TEXT PRIMARY KEY, count INTEGER DEFAULT 0)")
+    for aid in ADMIN_IDS: c.execute("INSERT OR IGNORE INTO admins VALUES (?)", (aid,))
+    c.connection.commit(); c.connection.close()
+
+init_bot()
+
+def b_is_admin(uid):
+    c = bdb().cursor(); c.execute("SELECT 1 FROM admins WHERE uid=?", (uid,))
+    r = c.fetchone() is not None; c.connection.close(); return r
+
+def b_is_banned(uid):
+    c = bdb().cursor(); c.execute("SELECT banned FROM users WHERE uid=?", (uid,))
+    r = c.fetchone(); c.connection.close(); return r and r["banned"] == 1
+
+def b_register(u):
+    c = bdb().cursor()
+    c.execute("INSERT OR IGNORE INTO users (uid, username, first_name, joined) VALUES (?,?,?,?)",
+              (u.id, u.username or "", u.first_name or "", datetime.now().isoformat()))
+    c.execute("UPDATE users SET username=?, first_name=? WHERE uid=?", (u.username or "", u.first_name or "", u.id))
+    c.connection.commit(); c.connection.close()
+
+def b_bump(tip):
+    c = bdb().cursor()
+    c.execute("INSERT INTO stats (tip, count) VALUES (?,1) ON CONFLICT(tip) DO UPDATE SET count=count+1", (tip,))
+    c.connection.commit(); c.connection.close()
+
+def b_stats():
+    c = bdb().cursor(); c.execute("SELECT tip, count FROM stats")
+    out = {r["tip"]: r["count"] for r in c.fetchall()}; c.connection.close(); return out
+
+def b_count_users():
+    c = bdb().cursor(); c.execute("SELECT count(*) FROM users"); n = c.fetchone()[0]; c.connection.close(); return n
+
+def b_count_banned():
+    c = bdb().cursor(); c.execute("SELECT count(*) FROM users WHERE banned=1"); n = c.fetchone()[0]; c.connection.close(); return n
+
+def b_channels():
+    c = bdb().cursor(); c.execute("SELECT * FROM channels")
+    rows = c.fetchall(); c.connection.close(); return rows
+
+def api_get(path, params=None):
+    try:
+        r = requests.get(f"{API_URL}{path}", params=params or {}, timeout=25)
+        if r.status_code == 404: return {"hata": "Kayıt yok"}
+        r.raise_for_status(); return r.json()
+    except Exception as e: return {"hata": str(e)}
+
+def b_fmt(data):
+    if isinstance(data, dict) and "hata" in data: return f"❌ {data['hata']}"
+    if not data: return "❌ Kayıt yok"
+    lines = []
+    def walk(o, p=""):
+        if isinstance(o, dict):
+            for k, v in o.items(): walk(v, f"{p}{k}: ")
+        elif isinstance(o, list):
+            for i, x in enumerate(o): walk(x, f"{p}[{i}] ")
+        else: lines.append(f"• {p}{o}")
+    walk(data); return "\n".join(lines[:60])
+
+async def b_check_channels(ctx, uid):
+    chs = b_channels()
+    if not chs: return True
+    for ch in chs:
+        try:
+            m = await ctx.bot.get_chat_member(ch["chat_id"], uid)
+            if m.status not in (ChatMember.MEMBER, ChatMember.ADMINISTRATOR, ChatMember.OWNER): return False
+        except: return False
+    return True
+
+async def b_ask_join(update, ctx):
+    chs = b_channels()
+    kb = [[InlineKeyboardButton(ch["title"], url=ch["link"])] for ch in chs]
+    kb.append([InlineKeyboardButton("✅ Katıldım", callback_data="check_join")])
+    t = update.callback_query.message if update.callback_query else update.message
+    await t.reply_text("⚠️ Devam etmek için kanallara katılman gerekiyor:", reply_markup=InlineKeyboardMarkup(kb))
+
+def b_main_menu(uid):
+    kb = [
+        [InlineKeyboardButton("🔍 TC Sorgu", callback_data="q_tc"), InlineKeyboardButton("👤 Ad Soyad", callback_data="q_adsoyad")],
+        [InlineKeyboardButton("🚗 Plaka", callback_data="q_plaka"), InlineKeyboardButton("📱 GSM → TC", callback_data="q_gsmtc")],
+        [InlineKeyboardButton("📞 TC → GSM", callback_data="q_tcgsm"), InlineKeyboardButton("📂 2015 Mernis", callback_data="q_mernis")],
+        [InlineKeyboardButton("🌐 TürkNet", callback_data="q_turknet"), InlineKeyboardButton("✅ TC Doğrula", callback_data="q_tcdogrula")],
+        [InlineKeyboardButton("🛡 OSINT", callback_data="osint_menu")],
+        [InlineKeyboardButton("🌐 Sitem", url=API_URL), InlineKeyboardButton("✈️ İletişim", url=f"https://t.me/{TELEGRAM_USERNAME}")],
+    ]
+    if b_is_admin(uid): kb.append([InlineKeyboardButton("🛠 Admin Panel", callback_data="admin")])
+    return InlineKeyboardMarkup(kb)
+
+def b_admin_menu():
+    kb = [
+        [InlineKeyboardButton("📊 İstatistik", callback_data="adm_stats"), InlineKeyboardButton("👥 Kullanıcılar", callback_data="adm_users")],
+        [InlineKeyboardButton("🚫 Banla", callback_data="adm_ban"), InlineKeyboardButton("✅ Ban Kaldır", callback_data="adm_unban")],
+        [InlineKeyboardButton("👑 Admin Ekle", callback_data="adm_addadmin"), InlineKeyboardButton("❌ Admin Çıkar", callback_data="adm_deladmin")],
+        [InlineKeyboardButton("📢 Duyuru", callback_data="adm_broadcast"), InlineKeyboardButton("📌 Kanal Ekle", callback_data="adm_addch")],
+        [InlineKeyboardButton("🗑 Kanal Sil", callback_data="adm_delch"), InlineKeyboardButton("📋 Kanallar", callback_data="adm_listch")],
+        [InlineKeyboardButton("🗑 Tüm Veriyi Temizle", callback_data="adm_wipe")],
+        [InlineKeyboardButton("⬅️ Menü", callback_data="menu")],
+    ]
+    return InlineKeyboardMarkup(kb)
+
+def b_osint_menu():
+    kb = [
+        [InlineKeyboardButton("🌍 IP", callback_data="os_ip"), InlineKeyboardButton("🔎 DNS", callback_data="os_dns")],
+        [InlineKeyboardButton("📄 Whois", callback_data="os_whois"), InlineKeyboardButton("🔐 SSL", callback_data="os_cert")],
+        [InlineKeyboardButton("🧭 Subdomain", callback_data="os_sub"), InlineKeyboardButton("🧠 Teknoloji", callback_data="os_tech")],
+        [InlineKeyboardButton("📧 Email Format", callback_data="os_email"), InlineKeyboardButton("🕰 Wayback", callback_data="os_wayback")],
+        [InlineKeyboardButton("⬅️ Menü", callback_data="menu")],
+    ]
+    return InlineKeyboardMarkup(kb)
+
+async def b_start(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    u = update.effective_user; b_register(u)
+    if b_is_banned(u.id): await update.message.reply_text("🚫 Hesabın banlandı."); return
+    if not await b_check_channels(ctx, u.id): await b_ask_join(update, ctx); return
+    await update.message.reply_text(
+        f"👋 Hoş geldin <b>{u.first_name}</b>\n\nWROX Sorgu Botu. Menüden seç:",
+        reply_markup=b_main_menu(u.id), parse_mode="HTML")
+
+async def b_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    q = update.callback_query; await q.answer()
+    u = q.from_user; b_register(u)
+    if b_is_banned(u.id): await q.edit_message_text("🚫 Banlısın."); return
+    d = q.data
+    if d == "menu": await q.edit_message_text("📋 Ana Menü:", reply_markup=b_main_menu(u.id)); return
+    if d == "check_join":
+        if await b_check_channels(ctx, u.id):
+            await q.edit_message_text("✅ Katıldın! Menü:", reply_markup=b_main_menu(u.id))
+        else: await q.answer("❌ Hâlâ katılmadın!", show_alert=True)
+        return
+    if d == "osint_menu": await q.edit_message_text("🛡 OSINT:", reply_markup=b_osint_menu()); return
+    if d.startswith("q_"):
+        tip = d[2:]; ctx.user_data["tip"] = tip
+        prompts = {"tc":"🔍 TC (11 hane):","adsoyad":"👤 Ad Soyad:","plaka":"🚗 Plaka (34KG4978):","gsmtc":"📱 GSM (5xx...):","tcgsm":"📞 TC:","mernis":"📂 TC:","turknet":"🌐 TC:","tcdogrula":"✅ TC:"}
+        await q.edit_message_text(prompts.get(tip,"Değer:"), parse_mode="HTML"); return 1
+    if d.startswith("os_"):
+        tip = d[3:]; ctx.user_data["tip"] = tip
+        prompts = {"ip":"IP:","dns":"Domain:","whois":"Domain:","cert":"Domain:","sub":"Domain:","tech":"Domain:","email":"E-posta:","wayback":"Domain:"}
+        await q.edit_message_text(prompts.get(tip,"Değer:")); return 1
+    if d == "admin":
+        if not b_is_admin(u.id): await q.answer("Yetkin yok.", show_alert=True); return
+        await q.edit_message_text("🛠 <b>Admin Panel</b>", reply_markup=b_admin_menu(), parse_mode="HTML"); return
+    if d == "adm_stats":
+        if not b_is_admin(u.id): return
+        s = b_stats(); s["_kullanici"] = b_count_users(); s["_banli"] = b_count_banned()
+        txt = "📊 <b>İstatistik</b>\n\n" + "\n".join(f"• <b>{k}:</b> {v}" for k,v in s.items())
+        await q.edit_message_text(txt, reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Admin", callback_data="admin")]]), parse_mode="HTML"); return
+    if d == "adm_users":
+        if not b_is_admin(u.id): return
+        c = bdb().cursor(); c.execute("SELECT uid, username, first_name, banned FROM users LIMIT 30")
+        rows = c.fetchall(); c.connection.close()
+        txt = "👥 <b>Kullanıcılar</b>\n\n" + "\n".join(f"• <code>{r['uid']}</code> @{r['username'] or '-'} ({r['first_name'] or '-'}) {'🚫' if r['banned'] else ''}" for r in rows)
+        await q.edit_message_text(txt, reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Admin", callback_data="admin")]]), parse_mode="HTML"); return
+    if d == "adm_ban": ctx.user_data["adm_action"] = "ban"; await q.edit_message_text("Banlanacak ID:"); return 2
+    if d == "adm_unban": ctx.user_data["adm_action"] = "unban"; await q.edit_message_text("Ban kaldırılacak ID:"); return 2
+    if d == "adm_addadmin": ctx.user_data["adm_action"] = "addadmin"; await q.edit_message_text("Admin yapılacak ID:"); return 2
+    if d == "adm_deladmin": ctx.user_data["adm_action"] = "deladmin"; await q.edit_message_text("Adminliği alınacak ID:"); return 2
+    if d == "adm_broadcast": ctx.user_data["adm_action"] = "broadcast"; await q.edit_message_text("📢 Duyuru metni:"); return 2
+    if d == "adm_addch":
+        ctx.user_data["adm_action"] = "addch"
+        await q.edit_message_text("Format:\n<code>@kanal | Ad | https://t.me/kanal</code>", parse_mode="HTML"); return 2
+    if d == "adm_delch":
+        chs = b_channels()
+        if not chs: await q.edit_message_text("Kanal yok."); return
+        kb = [[InlineKeyboardButton(f"🗑 {ch['title']}", callback_data=f"delch_{ch['id']}")] for ch in chs]
+        kb.append([InlineKeyboardButton("⬅️ Admin", callback_data="admin")])
+        await q.edit_message_text("Silinecek kanal:", reply_markup=InlineKeyboardMarkup(kb)); return
+    if d == "adm_listch":
+        chs = b_channels()
+        txt = "📋 <b>Kanallar</b>\n\n" + ("\n".join(f"• {ch['title']} ({ch['chat_id']})" for ch in chs) or "Yok")
+        await q.edit_message_text(txt, reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Admin", callback_data="admin")]]), parse_mode="HTML"); return
+    if d == "adm_wipe":
+        c = bdb().cursor(); c.execute("DELETE FROM users WHERE uid NOT IN (SELECT uid FROM admins)"); c.connection.commit(); c.connection.close()
+        await q.edit_message_text("✅ Silindi.", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Admin", callback_data="admin")]])); return
+    if d.startswith("delch_"):
+        cid = int(d.split("_")[1])
+        c = bdb().cursor(); c.execute("DELETE FROM channels WHERE id=?", (cid,)); c.connection.commit(); c.connection.close()
+        await q.edit_message_text("🗑 Silindi.", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Admin", callback_data="admin")]])); return
+
+async def b_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    u = update.effective_user
+    if b_is_banned(u.id): await update.message.reply_text("🚫 Banlısın."); return
+    txt = update.message.text.strip()
+    if ctx.user_data.get("adm_action"):
+        act = ctx.user_data["adm_action"]; ctx.user_data["adm_action"] = None
+        if not b_is_admin(u.id): await update.message.reply_text("Yetkin yok."); return
+        if act in ("ban","unban","addadmin","deladmin"):
+            try: target = int(txt)
+            except: await update.message.reply_text("❌ Geçersiz ID."); return
+            c = bdb().cursor()
+            if act == "ban":
+                c.execute("INSERT OR IGNORE INTO users (uid) VALUES (?)", (target,)); c.execute("UPDATE users SET banned=1 WHERE uid=?", (target,))
+            elif act == "unban": c.execute("UPDATE users SET banned=0 WHERE uid=?", (target,))
+            elif act == "addadmin": c.execute("INSERT OR IGNORE INTO admins VALUES (?)", (target,))
+            elif act == "deladmin": c.execute("DELETE FROM admins WHERE uid=?", (target,))
+            c.connection.commit(); c.connection.close()
+            await update.message.reply_text(f"✅ {act} ({target})"); return
+        if act == "broadcast":
+            c = bdb().cursor(); c.execute("SELECT uid FROM users WHERE banned=0"); uids = [r["uid"] for r in c.fetchall()]; c.connection.close()
+            ok = 0
+            for uid in uids:
+                try: await ctx.bot.send_message(uid, f"📢 <b>Duyuru</b>\n\n{txt}", parse_mode="HTML"); ok += 1
+                except: pass
+            await update.message.reply_text(f"✅ {ok}/{len(uids)} gönderildi."); return
+        if act == "addch":
+            p = [x.strip() for x in txt.split("|")]
+            if len(p) != 3: await update.message.reply_text("❌ Format: @kanal | Ad | Link"); return
+            c = bdb().cursor(); c.execute("INSERT INTO channels (chat_id, title, link) VALUES (?,?,?)", p); c.connection.commit(); c.connection.close()
+            await update.message.reply_text("✅ Kanal eklendi."); return
+    tip = ctx.user_data.get("tip")
+    if not tip: return
+    await update.message.reply_text("⏳ Sorgulanıyor...")
+    if tip == "tc": res = api_get(f"/tc/{txt}")
+    elif tip == "plaka": res = api_get(f"/plaka/{txt}")
+    elif tip == "gsmtc": res = api_get(f"/gsmtc/{txt}")
+    elif tip == "tcgsm": res = api_get(f"/tcgsm/{txt}")
+    elif tip == "mernis": res = api_get(f"/2015mernis/tc/{txt}")
+    elif tip == "turknet": res = api_get(f"/turknet/tc/{txt}")
+    elif tip == "tcdogrula": res = api_get(f"/tc-dogrula/{txt}")
+    elif tip == "adsoyad":
+        p = txt.split()
+        if len(p) < 2: await update.message.reply_text("❌ Ad Soyad ayrı yaz."); return
+        res = api_get("/adsoyad", {"ad": p[0], "soyad": " ".join(p[1:])})
+    elif tip == "ip": res = api_get(f"/osint/ip/{txt}")
+    elif tip == "dns": res = api_get(f"/osint/dns-full/{txt}")
+    elif tip == "whois": res = api_get(f"/osint/whois/{txt}")
+    elif tip == "cert": res = api_get(f"/osint/cert/{txt}")
+    elif tip == "sub": res = api_get(f"/osint/subdomain/{txt}")
+    elif tip == "tech": res = api_get(f"/osint/technology/{txt}")
+    elif tip == "email": res = api_get(f"/osint/email-format/{txt}")
+    elif tip == "wayback": res = api_get(f"/osint/wayback/{txt}")
+    else: res = {"hata": "Bilinmeyen tip"}
+    b_bump(tip)
+    await update.message.reply_text(b_fmt(res)[:4000], reply_markup=b_main_menu(u.id), parse_mode="HTML")
+    ctx.user_data["tip"] = None
+
+def run_bot():
+    app_bot = Application.builder().token(BOT_TOKEN).build()
+    conv = ConversationHandler(
+        entry_points=[CallbackQueryHandler(b_button, pattern="^(q_.*|os_.*|admin|adm_.*|delch_.*|menu|check_join|osint_menu)$")],
+        states={
+            1: [MessageHandler(filters.TEXT & ~filters.COMMAND, b_text)],
+            2: [MessageHandler(filters.TEXT & ~filters.COMMAND, b_text)],
+        },
+        fallbacks=[CommandHandler("start", b_start)],
+        allow_reentry=True
+    )
+    app_bot.add_handler(CommandHandler("start", b_start))
+    app_bot.add_handler(conv)
+    print("[BOT] Başlatıldı")
+    app_bot.run_polling()
+
+# =========================================================
+# 4. KEEP-ALIVE + ANA ÇALIŞTIRMA
+# =========================================================
+def keep_alive():
+    time.sleep(15)
+    while True:
+        try:
+            if API_URL:
+                r = requests.get(API_URL.rstrip("/"), timeout=15)
+                print(f"[KEEP-ALIVE] {API_URL} -> {r.status_code}")
+        except Exception as e:
+            print(f"[KEEP-ALIVE] {e}")
+        time.sleep(300)
 
 if __name__ == "__main__":
-    app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 8080)))
+    threading.Thread(target=run_bot, daemon=True).start()
+    threading.Thread(target=keep_alive, daemon=True).start()
+    port = int(os.environ.get("PORT", 8080))
+    app.run(host="0.0.0.0", port=port)
