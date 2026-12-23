@@ -22,22 +22,17 @@ from PIL.ExifTags import TAGS, GPSTAGS
 logging.basicConfig(level=logging.INFO)
 app = Flask(__name__)
 
-# ---------- DOSYA YOLLARI ----------
-DB_PATH        = "wrox_api.db"
-PLAKA_FILE     = "Newton_Plaka_Data.txt"
-TC_FILE        = "150k data tc ad soyad adres.txt"
-TELEKOM_FILE   = "Turk_Telekom_Data_NewtonCheck.txt"
-MERNS_ZIP      = "2015mernisdata.zip"
-TURKNET_ZIP    = "Türknetdata.zip"
-SICIL_ZIP      = "sicil.zip"
+DB_PATH = "wrox_api.db"
+PLAKA_FILE = "Newton_Plaka_Data.txt"
+TC_FILE = "150k data tc ad soyad adres.txt"
+TELEKOM_FILE = "Turk_Telekom_Data_NewtonCheck.txt"
+MERNS_ZIP = "2015mernisdata.zip"
+TURKNET_ZIP = "Türknetdata.zip"
+SICIL_ZIP = "sicil.zip"
 
-# ---------- GENEL AYARLAR ----------
 TELEGRAM_USERNAME = "exercan"
 API_URL = os.environ.get("RENDER_EXTERNAL_URL") or os.environ.get("WEB_URL", "https://wrox-api.onrender.com")
 
-# ============================================================
-# YARDIMCI FONKSİYONLAR
-# ============================================================
 def read_file_smart(path):
     with open(path, "rb") as f:
         raw = f.read()
@@ -48,96 +43,45 @@ def read_file_smart(path):
             continue
     return raw.decode("utf-8", errors="ignore")
 
-# ============================================================
-# VERİTABANI OLUŞTURMA / YÜKLEME
-# ============================================================
 def init_db():
     conn = sqlite3.connect(DB_PATH)
     c = conn.cursor()
 
-    # ---------- TABLOLAR ----------
     c.execute("CREATE TABLE IF NOT EXISTS plaka (plaka TEXT PRIMARY KEY, isim TEXT)")
     c.execute("CREATE TABLE IF NOT EXISTS tc (tc TEXT PRIMARY KEY, adsoyad TEXT, adres TEXT)")
     c.execute("CREATE TABLE IF NOT EXISTS gsm_tc (gsm TEXT PRIMARY KEY, tc TEXT)")
     c.execute("CREATE INDEX IF NOT EXISTS idx_gsm_tc ON gsm_tc(tc)")
     c.execute("CREATE TABLE IF NOT EXISTS telekom (id INTEGER PRIMARY KEY, adsoyad TEXT, telefon TEXT, adres TEXT)")
     c.execute("CREATE INDEX IF NOT EXISTS idx_telekom_ad ON telekom(adsoyad)")
-
     c.execute("""CREATE TABLE IF NOT EXISTS mernis (
-        tc TEXT PRIMARY KEY,
-        ad TEXT,
-        soyad TEXT,
-        anne TEXT,
-        baba TEXT,
-        dogum_yeri TEXT,
-        dogum_tarihi TEXT,
-        cinsiyet TEXT,
-        il TEXT,
-        ilce TEXT,
-        mahalle TEXT,
-        cadde TEXT,
-        kapi TEXT,
-        daire TEXT
-    )""")
+        tc TEXT PRIMARY KEY, ad TEXT, soyad TEXT, anne TEXT, baba TEXT,
+        dogum_yeri TEXT, dogum_tarihi TEXT, cinsiyet TEXT,
+        il TEXT, ilce TEXT, mahalle TEXT, cadde TEXT, kapi TEXT, daire TEXT)""")
     c.execute("CREATE INDEX IF NOT EXISTS idx_mernis_ad ON mernis(ad)")
     c.execute("CREATE INDEX IF NOT EXISTS idx_mernis_soyad ON mernis(soyad)")
     c.execute("CREATE INDEX IF NOT EXISTS idx_mernis_il ON mernis(il)")
-
     c.execute("""CREATE TABLE IF NOT EXISTS turknet (
-        tc TEXT PRIMARY KEY,
-        ad TEXT,
-        soyad TEXT,
-        unvan TEXT,
-        anne TEXT,
-        baba TEXT,
-        dogum_yeri TEXT,
-        dogum_tarihi TEXT,
-        il TEXT,
-        ilce TEXT,
-        mahalle TEXT,
-        cadde TEXT,
-        gsm TEXT,
-        email TEXT,
-        tarife TEXT,
-        enlem TEXT,
-        boylam TEXT,
-        hizmet_no TEXT,
-        aktif TEXT
-    )""")
+        tc TEXT PRIMARY KEY, ad TEXT, soyad TEXT, unvan TEXT, anne TEXT, baba TEXT,
+        dogum_yeri TEXT, dogum_tarihi TEXT, il TEXT, ilce TEXT, mahalle TEXT, cadde TEXT,
+        gsm TEXT, email TEXT, tarife TEXT, enlem TEXT, boylam TEXT, hizmet_no TEXT, aktif TEXT)""")
     c.execute("CREATE INDEX IF NOT EXISTS idx_turknet_ad ON turknet(ad)")
     c.execute("CREATE INDEX IF NOT EXISTS idx_turknet_soyad ON turknet(soyad)")
     c.execute("CREATE INDEX IF NOT EXISTS idx_turknet_il ON turknet(il)")
-
     c.execute("""CREATE TABLE IF NOT EXISTS sicil (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
-        eski_dosya_id INTEGER,
-        baro_id INTEGER,
-        kurum_id INTEGER,
-        kurum_turu TEXT,
-        kurum_adi TEXT,
-        atama_no TEXT,
-        gorev_tarihi TEXT,
-        durusma_zamani TEXT,
-        dosya_no TEXT,
-        kisi_adi TEXT,
-        kisi_soyad TEXT,
-        kisi_suc_adi TEXT,
-        kisi_tip_adi TEXT,
-        avukat_id INTEGER,
-        avukat_adi TEXT,
-        avukat_soyadi TEXT,
-        avukat_tc TEXT,
-        avukat_sicil_no TEXT,
-        odeme_durum_adi TEXT,
-        dosya_durum_adi TEXT,
-        basari_durumu TEXT
-    )""")
+        eski_dosya_id INTEGER, baro_id INTEGER, kurum_id INTEGER,
+        kurum_turu TEXT, kurum_adi TEXT, atama_no TEXT,
+        gorev_tarihi TEXT, durusma_zamani TEXT, dosya_no TEXT,
+        kisi_adi TEXT, kisi_soyad TEXT, kisi_suc_adi TEXT, kisi_tip_adi TEXT,
+        avukat_id INTEGER, avukat_adi TEXT, avukat_soyadi TEXT,
+        avukat_tc TEXT, avukat_sicil_no TEXT,
+        odeme_durum_adi TEXT, dosya_durum_adi TEXT, basari_durumu TEXT)""")
     c.execute("CREATE INDEX IF NOT EXISTS idx_sicil_ad ON sicil(kisi_adi)")
     c.execute("CREATE INDEX IF NOT EXISTS idx_sicil_soyad ON sicil(kisi_soyad)")
     c.execute("CREATE INDEX IF NOT EXISTS idx_sicil_suc ON sicil(kisi_suc_adi)")
     conn.commit()
 
-    # ---------- 1. PLAKA VERİSİ ----------
+    # 1. PLAKA
     if os.path.exists(PLAKA_FILE) and c.execute("SELECT count(*) FROM plaka").fetchone()[0] == 0:
         pat = re.compile(r"VALUES\s*\(\s*\d+\s*,\s*'([^']*)'\s*,\s*'([^']*)'")
         rows = []
@@ -148,7 +92,7 @@ def init_db():
         c.executemany("INSERT OR IGNORE INTO plaka VALUES (?,?)", rows)
         conn.commit()
 
-    # ---------- 2. TC BİLGİ VERİSİ ----------
+    # 2. TC BİLGİ
     if os.path.exists(TC_FILE) and c.execute("SELECT count(*) FROM tc").fetchone()[0] == 0:
         tc_rows, gsm_rows = [], []
         for line in read_file_smart(TC_FILE).splitlines():
@@ -171,11 +115,16 @@ def init_db():
             for n in clean:
                 if len(n) == 10 and n.startswith("5"):
                     gsm_rows.append((n, tc))
-        c.executemany("INSERT OR IGNORE INTO tc VALUES (?,?,?)", tc_rows)
-        c.executemany("INSERT OR IGNORE INTO gsm_tc VALUES (?,?)", gsm_rows)
+            if len(tc_rows) >= 10000:
+                c.executemany("INSERT OR IGNORE INTO tc VALUES (?,?,?)", tc_rows)
+                c.executemany("INSERT OR IGNORE INTO gsm_tc VALUES (?,?)", gsm_rows)
+                tc_rows, gsm_rows = [], []
+        if tc_rows:
+            c.executemany("INSERT OR IGNORE INTO tc VALUES (?,?,?)", tc_rows)
+            c.executemany("INSERT OR IGNORE INTO gsm_tc VALUES (?,?)", gsm_rows)
         conn.commit()
 
-    # ---------- 3. TELEKOM VERİSİ ----------
+    # 3. TELEKOM
     if os.path.exists(TELEKOM_FILE) and c.execute("SELECT count(*) FROM telekom").fetchone()[0] == 0:
         tt_rows = []
         for line in read_file_smart(TELEKOM_FILE).splitlines():
@@ -194,58 +143,56 @@ def init_db():
             for n in nums[1:]:
                 adres = adres.replace(n, "", 1).strip()
             tt_rows.append((adsoyad, ",".join(clean), re.sub(r"\s+", " ", adres)))
-        c.executemany("INSERT INTO telekom (adsoyad, telefon, adres) VALUES (?,?,?)", tt_rows)
+            if len(tt_rows) >= 10000:
+                c.executemany("INSERT INTO telekom (adsoyad, telefon, adres) VALUES (?,?,?)", tt_rows)
+                tt_rows = []
+        if tt_rows:
+            c.executemany("INSERT INTO telekom (adsoyad, telefon, adres) VALUES (?,?,?)", tt_rows)
         conn.commit()
 
-    # ---------- 4. 2015 MERNIS (ZIP) ----------
+    # 4. 2015 MERNIS
     if os.path.exists(MERNS_ZIP) and c.execute("SELECT count(*) FROM mernis").fetchone()[0] == 0:
         m_rows = []
         with zipfile.ZipFile(MERNS_ZIP) as z:
             for name in z.namelist():
                 if name.endswith("/"):
                     continue
-                raw = z.read(name)
-                data = None
-                for enc in ("utf-8", "utf-16", "iso-8859-9", "latin-1"):
-                    try:
-                        data = raw.decode(enc)
-                        break
-                    except Exception:
+                with z.open(name) as f:
+                    data = None
+                    raw = f.read()
+                    for enc in ("utf-8", "utf-16", "iso-8859-9", "latin-1"):
+                        try:
+                            data = raw.decode(enc)
+                            break
+                        except Exception:
+                            continue
+                    if not data:
                         continue
-                if not data:
-                    continue
-                for block in re.findall(r"\((.*?)\)", data, re.DOTALL):
-                    nums = re.findall(r"\b(\d{11})\b", block)
-                    if not nums:
-                        continue
-                    tc = nums[0]
-                    strs = re.findall(r"'([^']*)'", block)
-                    if len(strs) < 12:
-                        continue
-                    m_rows.append((
-                        tc,
-                        strs[0].strip(),
-                        strs[1].strip(),
-                        strs[2].strip(),
-                        strs[3].strip(),
-                        strs[4].strip(),
-                        strs[5].strip(),
-                        strs[6].strip(),
-                        strs[7].strip(),
-                        strs[8].strip(),
-                        strs[11].strip() if len(strs) > 11 else "",
-                        strs[12].strip() if len(strs) > 12 else "",
-                        strs[13].strip() if len(strs) > 13 else "",
-                        strs[14].strip() if len(strs) > 14 else ""
-                    ))
-                    if len(m_rows) >= 50000:
-                        c.executemany("INSERT OR IGNORE INTO mernis VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)", m_rows)
-                        m_rows = []
+                    for block in re.findall(r"\((.*?)\)", data, re.DOTALL):
+                        nums = re.findall(r"\b(\d{11})\b", block)
+                        if not nums:
+                            continue
+                        tc = nums[0]
+                        strs = re.findall(r"'([^']*)'", block)
+                        if len(strs) < 12:
+                            continue
+                        m_rows.append((
+                            tc, strs[0].strip(), strs[1].strip(), strs[2].strip(), strs[3].strip(),
+                            strs[4].strip(), strs[5].strip(), strs[6].strip(),
+                            strs[7].strip(), strs[8].strip(),
+                            strs[11].strip() if len(strs) > 11 else "",
+                            strs[12].strip() if len(strs) > 12 else "",
+                            strs[13].strip() if len(strs) > 13 else "",
+                            strs[14].strip() if len(strs) > 14 else ""
+                        ))
+                        if len(m_rows) >= 10000:
+                            c.executemany("INSERT OR IGNORE INTO mernis VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)", m_rows)
+                            m_rows = []
         if m_rows:
             c.executemany("INSERT OR IGNORE INTO mernis VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)", m_rows)
         conn.commit()
 
-    # ---------- 5. TÜRKNET (ZIP) ----------
+    # 5. TURKNET
     if os.path.exists(TURKNET_ZIP) and c.execute("SELECT count(*) FROM turknet").fetchone()[0] == 0:
         tn_rows = []
         with zipfile.ZipFile(TURKNET_ZIP) as z:
@@ -258,87 +205,71 @@ def init_db():
                     if not tc or tc in ("NULL", "<blank>"):
                         continue
                     tn_rows.append((
-                        tc,
-                        d.get("AD", ""),
-                        d.get("SOYAD", ""),
-                        d.get("UNVAN", ""),
-                        d.get("ABONE_ANA_ADI", ""),
-                        d.get("ABONE_BABA_ADI", ""),
-                        d.get("ABONE_DOGUM_YERI", ""),
-                        d.get("ABONE_DOGUM_TARIHI", ""),
-                        d.get("ABONE_ADRES_TESIS_IL", ""),
-                        d.get("ABONE_ADRES_TESIS_ILCE", ""),
-                        d.get("ABONE_ADRES_TESIS_MAHALLE", ""),
-                        d.get("ABONE_ADRES_TESIS_CADDE", ""),
-                        d.get("HAT_NO", ""),
-                        d.get("KULLANICI_ADI", ""),
-                        d.get("ABONE_TARIFE", ""),
-                        d.get("ENLEM", ""),
-                        d.get("BOYLAM", ""),
-                        d.get("HIZMET_NO", ""),
+                        tc, d.get("AD", ""), d.get("SOYAD", ""), d.get("UNVAN", ""),
+                        d.get("ABONE_ANA_ADI", ""), d.get("ABONE_BABA_ADI", ""),
+                        d.get("ABONE_DOGUM_YERI", ""), d.get("ABONE_DOGUM_TARIHI", ""),
+                        d.get("ABONE_ADRES_TESIS_IL", ""), d.get("ABONE_ADRES_TESIS_ILCE", ""),
+                        d.get("ABONE_ADRES_TESIS_MAHALLE", ""), d.get("ABONE_ADRES_TESIS_CADDE", ""),
+                        d.get("HAT_NO", ""), d.get("KULLANICI_ADI", ""), d.get("ABONE_TARIFE", ""),
+                        d.get("ENLEM", ""), d.get("BOYLAM", ""), d.get("HIZMET_NO", ""),
                         str(d.get("IsActive", ""))
                     ))
+                    if len(tn_rows) >= 1000:
+                        c.executemany("INSERT OR IGNORE INTO turknet VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", tn_rows)
+                        tn_rows = []
                 except Exception:
                     continue
-        c.executemany("INSERT OR IGNORE INTO turknet VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", tn_rows)
+        if tn_rows:
+            c.executemany("INSERT OR IGNORE INTO turknet VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", tn_rows)
         conn.commit()
 
-    # ---------- 6. SİCİL (ZIP) ----------
+    # 6. SİCİL (ZIP) — BELLEK DOSTU
     if os.path.exists(SICIL_ZIP) and c.execute("SELECT count(*) FROM sicil").fetchone()[0] == 0:
         try:
             with zipfile.ZipFile(SICIL_ZIP) as z:
                 for name in z.namelist():
                     if not name.lower().endswith(".txt"):
                         continue
-                    raw = z.read(name)
-                    data = raw.decode("utf-8", errors="ignore").strip()
-                    obj = json.loads(data)
-                    kayitlar = obj.get("Veri") or []
-                    rows = []
-                    for k in kayitlar:
-                        rows.append((
-                            k.get("ESKI_DOSYA_ID"),
-                            k.get("BARO_ID"),
-                            k.get("KURUM_ID"),
-                            k.get("KURUM_TURU_ADI", ""),
-                            k.get("KURUM_ADI", ""),
-                            k.get("ATAMA_NO", ""),
-                            k.get("GOREV_TARIHI", ""),
-                            k.get("DURUSMA_GOREV_ZAMANI", ""),
-                            k.get("DOSYA_NO", ""),
-                            k.get("KISI_ADI", ""),
-                            k.get("KISI_SOYAD", ""),
-                            k.get("KISI_SUC_ADI", ""),
-                            k.get("KISI_TIP_ADI", ""),
-                            k.get("AVUKAT_ID"),
-                            k.get("AVUKAT_ADI", ""),
-                            k.get("AVUKAT_SOYADI", ""),
-                            str(k.get("AVUKAT_TC_KIMLIK_NO", "")),
-                            k.get("AVUKAT_SICIL_NO", ""),
-                            k.get("ODEME_DURUM_ADI", ""),
-                            k.get("DOSYA_DURUM_ADI", ""),
-                            k.get("KURUM_ADI", "")
-                        ))
-                    c.executemany("""INSERT INTO sicil (
-                        eski_dosya_id, baro_id, kurum_id, kurum_turu, kurum_adi, atama_no,
-                        gorev_tarihi, durusma_zamani, dosya_no, kisi_adi, kisi_soyad,
-                        kisi_suc_adi, kisi_tip_adi, avukat_id, avukat_adi, avukat_soyadi,
-                        avukat_tc, avukat_sicil_no, odeme_durum_adi, dosya_durum_adi, basari_durumu
-                    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""", rows)
-                    conn.commit()
-                    print(f"[API] Sicil: {len(rows)}")
+                    with z.open(name) as f:
+                        raw = f.read().decode("utf-8", errors="ignore").strip()
+                        data = json.loads(raw)
+                        kayitlar = data.get("Veri") or []
+                        rows = []
+                        for k in kayitlar:
+                            rows.append((
+                                k.get("ESKI_DOSYA_ID"), k.get("BARO_ID"), k.get("KURUM_ID"),
+                                k.get("KURUM_TURU_ADI", ""), k.get("KURUM_ADI", ""), k.get("ATAMA_NO", ""),
+                                k.get("GOREV_TARIHI", ""), k.get("DURUSMA_GOREV_ZAMANI", ""), k.get("DOSYA_NO", ""),
+                                k.get("KISI_ADI", ""), k.get("KISI_SOYAD", ""), k.get("KISI_SUC_ADI", ""), k.get("KISI_TIP_ADI", ""),
+                                k.get("AVUKAT_ID"), k.get("AVUKAT_ADI", ""), k.get("AVUKAT_SOYADI", ""),
+                                str(k.get("AVUKAT_TC_KIMLIK_NO", "")), k.get("AVUKAT_SICIL_NO", ""),
+                                k.get("ODEME_DURUM_ADI", ""), k.get("DOSYA_DURUM_ADI", ""), k.get("KURUM_ADI", "")
+                            ))
+                            if len(rows) >= 1000:
+                                c.executemany("""INSERT INTO sicil (
+                                    eski_dosya_id, baro_id, kurum_id, kurum_turu, kurum_adi, atama_no,
+                                    gorev_tarihi, durusma_zamani, dosya_no, kisi_adi, kisi_soyad,
+                                    kisi_suc_adi, kisi_tip_adi, avukat_id, avukat_adi, avukat_soyadi,
+                                    avukat_tc, avukat_sicil_no, odeme_durum_adi, dosya_durum_adi, basari_durumu
+                                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""", rows)
+                                rows = []
+                        if rows:
+                            c.executemany("""INSERT INTO sicil (
+                                eski_dosya_id, baro_id, kurum_id, kurum_turu, kurum_adi, atama_no,
+                                gorev_tarihi, durusma_zamani, dosya_no, kisi_adi, kisi_soyad,
+                                kisi_suc_adi, kisi_tip_adi, avukat_id, avukat_adi, avukat_soyadi,
+                                avukat_tc, avukat_sicil_no, odeme_durum_adi, dosya_durum_adi, basari_durumu
+                            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""", rows)
+                        conn.commit()
+                        print("[API] Sicil yüklendi")
         except Exception as e:
             print(f"[API] Sicil yüklenemedi: {e}")
 
     conn.close()
 
-# DB yoksa oluştur
 if not os.path.exists(DB_PATH):
     init_db()
 
-# ============================================================
-# VERİTABANI SORGULAMA
-# ============================================================
 def query_db(sql, params=()):
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
@@ -383,21 +314,14 @@ def find_gsms_by_tc(tc):
                     gsms.add(norm_gsm(n))
     return list(gsms)
 
-# ============================================================
-# DOĞRULAMA FONKSİYONLARI
-# ============================================================
 def tc_valid(tc):
     tc = re.sub(r"\D", "", tc)
     if len(tc) != 11 or tc[0] == "0":
         return False
     digits = [int(d) for d in tc]
-    odd_sum = sum(digits[0:9:2])
-    even_sum = sum(digits[1:8:2])
-    if (odd_sum * 7 - even_sum) % 10 != digits[9]:
+    if (sum(digits[0:9:2]) * 7 - sum(digits[1:8:2])) % 10 != digits[9]:
         return False
-    if sum(digits[0:10]) % 10 != digits[10]:
-        return False
-    return True
+    return sum(digits[0:10]) % 10 == digits[10]
 
 def iban_valid(iban):
     iban = re.sub(r"\s+", "", iban).upper()
@@ -410,9 +334,7 @@ def iban_valid(iban):
     except Exception:
         return False
 
-# ============================================================
-# OSINT FONKSİYONLARI
-# ============================================================
+# ---------- OSINT ----------
 def ip_info(ip):
     try:
         return requests.get(
@@ -430,13 +352,7 @@ def dns_lookup(domain, rtype="A"):
         return {"hata": str(e)}
 
 def dns_full(domain):
-    return {
-        "domain": domain,
-        "dns": {
-            rt: dns_lookup(domain, rt).get("answers", [])
-            for rt in ("A", "AAAA", "MX", "TXT", "NS", "SOA")
-        }
-    }
+    return {"domain": domain, "dns": {rt: dns_lookup(domain, rt).get("answers", []) for rt in ("A", "AAAA", "MX", "TXT", "NS", "SOA")}}
 
 def whois_rdap(domain):
     try:
@@ -444,13 +360,9 @@ def whois_rdap(domain):
         if r.status_code != 200:
             return {"hata": f"RDAP {r.status_code}"}
         j = r.json()
-        return {
-            "domain": j.get("ldhName"),
-            "status": j.get("status"),
-            "events": j.get("events", []),
-            "nameservers": [ns.get("ldhName") for ns in j.get("nameservers", [])],
-            "entities": [e.get("handle") for e in j.get("entities", [])]
-        }
+        return {"domain": j.get("ldhName"), "status": j.get("status"), "events": j.get("events", []),
+                "nameservers": [ns.get("ldhName") for ns in j.get("nameservers", [])],
+                "entities": [e.get("handle") for e in j.get("entities", [])]}
     except Exception as e:
         return {"hata": str(e)}
 
@@ -463,22 +375,15 @@ def domain_yas(domain):
             date = ev.get("eventDate", "")
             try:
                 dt = datetime.fromisoformat(date.replace("Z", "+00:00"))
-                return {
-                    "domain": domain,
-                    "kayit": date,
-                    "yas_yil": (datetime.now(dt.tzinfo) - dt).days // 365
-                }
+                return {"domain": domain, "kayit": date, "yas_yil": (datetime.now(dt.tzinfo) - dt).days // 365}
             except Exception:
                 return {"domain": domain, "kayit": date}
     return {"domain": domain, "kayit": "bulunamadı"}
 
 def email_breach(email):
     try:
-        r = requests.get(
-            f"https://haveibeenpwned.com/api/v3/breachedaccount/{email}?truncateResponse=false",
-            headers={"User-Agent": "WROX-OSINT"},
-            timeout=10
-        )
+        r = requests.get(f"https://haveibeenpwned.com/api/v3/breachedaccount/{email}?truncateResponse=false",
+                         headers={"User-Agent": "WROX-OSINT"}, timeout=10)
         if r.status_code == 200:
             return r.json()
         if r.status_code == 404:
@@ -490,12 +395,8 @@ def email_breach(email):
 def email_format(email):
     ok = bool(re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", email))
     domain = email.split("@")[-1] if ok else ""
-    return {
-        "email": email,
-        "format_gecerli": ok,
-        "domain": domain,
-        "mx": dns_lookup(domain, "MX") if ok else {"hata": "geçersiz"}
-    }
+    return {"email": email, "format_gecerli": ok, "domain": domain,
+            "mx": dns_lookup(domain, "MX") if ok else {"hata": "geçersiz"}}
 
 def ssl_zincir(domain):
     try:
@@ -503,16 +404,10 @@ def ssl_zincir(domain):
         with socket.create_connection((domain, 443), timeout=10) as sock:
             with ctx.wrap_socket(sock, server_hostname=domain) as ssock:
                 cert = ssock.getpeercert()
-                return {
-                    "domain": domain,
-                    "subject": cert.get("subject"),
-                    "issuer": cert.get("issuer"),
-                    "notBefore": cert.get("notBefore"),
-                    "notAfter": cert.get("notAfter"),
-                    "serialNumber": cert.get("serialNumber"),
-                    "version": cert.get("version"),
-                    "san": cert.get("subjectAltName")
-                }
+                return {"domain": domain, "subject": cert.get("subject"), "issuer": cert.get("issuer"),
+                        "notBefore": cert.get("notBefore"), "notAfter": cert.get("notAfter"),
+                        "serialNumber": cert.get("serialNumber"), "version": cert.get("version"),
+                        "san": cert.get("subjectAltName")}
     except Exception as e:
         return {"hata": str(e)}
 
@@ -581,30 +476,18 @@ def social_meta(url):
             m = re.search(r'<meta[^>]+(?:property|name)=["\']' + prop + r'["\'][^>]+content=["\'](.*?)["\']', r.text, re.I)
             return m.group(1) if m else ""
 
-        return {
-            "url": url,
-            "og_title": meta("og:title"),
-            "og_description": meta("og:description"),
-            "og_image": meta("og:image"),
-            "og_url": meta("og:url"),
-            "twitter_card": meta("twitter:card"),
-            "twitter_title": meta("twitter:title"),
-            "twitter_description": meta("twitter:description")
-        }
+        return {"url": url, "og_title": meta("og:title"), "og_description": meta("og:description"),
+                "og_image": meta("og:image"), "og_url": meta("og:url"),
+                "twitter_card": meta("twitter:card"), "twitter_title": meta("twitter:title"),
+                "twitter_description": meta("twitter:description")}
     except Exception as e:
         return {"hata": str(e)}
 
 def wayback(domain):
     try:
-        j = requests.get(
-            f"http://web.archive.org/cdx/search/cdx?url={domain}/*&output=json&limit=5&collapse=urlkey",
-            timeout=20
-        ).json()
-        return {
-            "domain": domain,
-            "snapshot_ornek": j[1:6] if len(j) > 1 else [],
-            "bulunan": len(j) - 1 if len(j) > 0 else 0
-        }
+        j = requests.get(f"http://web.archive.org/cdx/search/cdx?url={domain}/*&output=json&limit=5&collapse=urlkey", timeout=20).json()
+        return {"domain": domain, "snapshot_ornek": j[1:6] if len(j) > 1 else [],
+                "bulunan": len(j) - 1 if len(j) > 0 else 0}
     except Exception as e:
         return {"hata": str(e)}
 
@@ -614,11 +497,7 @@ def reverse_whois(email):
         if r.status_code != 200:
             return {"hata": "RDAP entity bulunamadı"}
         j = r.json()
-        return {
-            "email": email,
-            "entities": j.get("entities", []),
-            "vcard": j.get("vcardArray", [])
-        }
+        return {"email": email, "entities": j.get("entities", []), "vcard": j.get("vcardArray", [])}
     except Exception as e:
         return {"hata": str(e)}
 
@@ -631,14 +510,7 @@ def gsm_operator(gsm):
     vodafone = {"540", "541", "542", "543", "544", "545", "546", "547", "548", "549"}
     tt = {"500", "501", "502", "503", "504", "505", "506", "507", "508", "509",
           "550", "551", "552", "553", "554", "555", "556", "559"}
-    if p3 in turkcell:
-        op = "Turkcell"
-    elif p3 in vodafone:
-        op = "Vodafone"
-    elif p3 in tt:
-        op = "Türk Telekom"
-    else:
-        op = "Bilinmiyor"
+    op = "Turkcell" if p3 in turkcell else "Vodafone" if p3 in vodafone else "Türk Telekom" if p3 in tt else "Bilinmiyor"
     return {"gsm": g, "operator": op, "onek": p3}
 
 def url_info(url):
@@ -656,13 +528,8 @@ def url_info(url):
                 fav_url = "https:" + fav_url
             elif fav_url.startswith("/"):
                 fav_url = url.rstrip("/") + fav_url
-        return {
-            "url": url,
-            "status": r.status_code,
-            "title": m.group(1).strip() if m else "",
-            "description": desc.group(1).strip() if desc else "",
-            "favicon": fav_url
-        }
+        return {"url": url, "status": r.status_code, "title": m.group(1).strip() if m else "",
+                "description": desc.group(1).strip() if desc else "", "favicon": fav_url}
     except Exception as e:
         return {"hata": str(e)}
 
@@ -683,11 +550,8 @@ def subdomains_crtsh(domain):
 
 def domain_breach(domain):
     try:
-        r = requests.get(
-            f"https://haveibeenpwned.com/api/v3/breaches?domain={domain}",
-            headers={"User-Agent": "WROX-OSINT"},
-            timeout=15
-        )
+        r = requests.get(f"https://haveibeenpwned.com/api/v3/breaches?domain={domain}",
+                         headers={"User-Agent": "WROX-OSINT"}, timeout=15)
         return {"durum": "ok", "domain": domain, "sizinti": r.json()} if r.status_code == 200 else {"hata": f"HIBP {r.status_code}"}
     except Exception as e:
         return {"hata": str(e)}
@@ -735,11 +599,8 @@ def photo_osint(file_bytes, filename):
 
 def abuse_check(ip):
     try:
-        r = requests.get(
-            f"https://api.abuseipdb.com/api/v2/check?ipAddress={ip}",
-            headers={"Accept": "application/json"},
-            timeout=10
-        )
+        r = requests.get(f"https://api.abuseipdb.com/api/v2/check?ipAddress={ip}",
+                         headers={"Accept": "application/json"}, timeout=10)
         if r.status_code == 401:
             return {"hata": "AbuseIPDB API key gerekli"}
         return r.json()
@@ -747,7 +608,7 @@ def abuse_check(ip):
         return {"hata": str(e)}
 
 # ============================================================
-# API ROUTE'LARI — VERİ SORGULARI
+# API ROUTELARI
 # ============================================================
 @app.route("/plaka/<plaka>")
 def ep_plaka(plaka):
@@ -762,17 +623,10 @@ def ep_tc(tc):
     tn = query_db("SELECT * FROM turknet WHERE tc=?", (tc,))
     gsm = find_gsms_by_tc(tc)
     if m or t or tn:
-        return jsonify({
-            "durum": "ok",
-            "kaynak": "2015mernis" if m else ("turknet" if tn else "tc"),
-            "sonuc": {
-                "tc": tc,
-                "mernis": m[0] if m else None,
-                "turknet": tn[0] if tn else None,
-                "tc_bilgi": t[0] if t else None,
-                "gsm": gsm
-            }
-        })
+        return jsonify({"durum": "ok", "kaynak": "2015mernis" if m else ("turknet" if tn else "tc"),
+                        "sonuc": {"tc": tc, "mernis": m[0] if m else None,
+                                  "turknet": tn[0] if tn else None,
+                                  "tc_bilgi": t[0] if t else None, "gsm": gsm}})
     return jsonify({"hata": "Kayıt yok"}), 404
 
 @app.route("/2015mernis/tc/<tc>")
@@ -793,16 +647,10 @@ def ep_gsmtc(gsm):
         m = query_db("SELECT * FROM mernis WHERE tc=?", (tc,))
         tn = query_db("SELECT * FROM turknet WHERE tc=?", (tc,))
         t = query_db("SELECT * FROM tc WHERE tc=?", (tc,))
-        return jsonify({
-            "durum": "ok",
-            "sonuc": {
-                "gsm": g,
-                "tc": tc,
-                "mernis": m[0] if m else None,
-                "turknet": tn[0] if tn else None,
-                "tc_bilgi": t[0] if t else None
-            }
-        })
+        return jsonify({"durum": "ok", "sonuc": {"gsm": g, "tc": tc,
+                        "mernis": m[0] if m else None,
+                        "turknet": tn[0] if tn else None,
+                        "tc_bilgi": t[0] if t else None}})
     return jsonify({"hata": "Kayıt yok"}), 404
 
 @app.route("/tcgsm/<tc>")
@@ -823,45 +671,27 @@ def ep_adsoyad():
 
     sql_m = "SELECT * FROM mernis WHERE 1=1"
     pm = []
-    if ad:
-        sql_m += " AND UPPER(ad) LIKE ?"
-        pm.append(f"%{ad}%")
-    if soyad:
-        sql_m += " AND UPPER(soyad) LIKE ?"
-        pm.append(f"%{soyad}%")
-    if il:
-        sql_m += " AND UPPER(il) LIKE ?"
-        pm.append(f"%{il}%")
-    if ilce:
-        sql_m += " AND UPPER(ilce) LIKE ?"
-        pm.append(f"%{ilce}%")
+    if ad: sql_m += " AND UPPER(ad) LIKE ?"; pm.append(f"%{ad}%")
+    if soyad: sql_m += " AND UPPER(soyad) LIKE ?"; pm.append(f"%{soyad}%")
+    if il: sql_m += " AND UPPER(il) LIKE ?"; pm.append(f"%{il}%")
+    if ilce: sql_m += " AND UPPER(ilce) LIKE ?"; pm.append(f"%{ilce}%")
     m_res = query_db(sql_m + f" LIMIT {limit} OFFSET {offset}", pm)
 
     ptc = [f"%{ad or soyad}%"]
     sql_tc = "SELECT * FROM tc WHERE UPPER(adsoyad) LIKE ?"
-    if soyad:
-        sql_tc += " AND UPPER(adsoyad) LIKE ?"
-        ptc.append(f"%{soyad}%")
-    if il:
-        sql_tc += " AND UPPER(adres) LIKE ?"
-        ptc.append(f"%{il}%")
+    if soyad: sql_tc += " AND UPPER(adsoyad) LIKE ?"; ptc.append(f"%{soyad}%")
+    if il: sql_tc += " AND UPPER(adres) LIKE ?"; ptc.append(f"%{il}%")
     t_res = query_db(sql_tc + f" LIMIT {limit} OFFSET {offset}", ptc)
 
     ptn = [f"%{ad or soyad}%"]
     sql_tn = "SELECT * FROM turknet WHERE UPPER(ad) LIKE ?"
-    if soyad:
-        sql_tn += " AND UPPER(soyad) LIKE ?"
-        ptn.append(f"%{soyad}%")
-    if il:
-        sql_tn += " AND UPPER(il) LIKE ?"
-        ptn.append(f"%{il}%")
+    if soyad: sql_tn += " AND UPPER(soyad) LIKE ?"; ptn.append(f"%{soyad}%")
+    if il: sql_tn += " AND UPPER(il) LIKE ?"; ptn.append(f"%{il}%")
     tn_res = query_db(sql_tn + f" LIMIT {limit} OFFSET {offset}", ptn)
 
-    sonuc = (
-        [{"kaynak": "2015mernis", **r} for r in m_res]
-        + [{"kaynak": "turknet", **r} for r in tn_res]
-        + [{"kaynak": "tc", **r} for r in t_res]
-    )
+    sonuc = [{"kaynak": "2015mernis", **r} for r in m_res] + \
+            [{"kaynak": "turknet", **r} for r in tn_res] + \
+            [{"kaynak": "tc", **r} for r in t_res]
     return jsonify({"durum": "ok", "toplam": len(sonuc), "sonuc": sonuc}) if sonuc else (jsonify({"hata": "Kayıt yok"}), 404)
 
 @app.route("/turknet/adsoyad")
@@ -874,18 +704,10 @@ def ep_tn_ad():
         return jsonify({"hata": "ad veya soyad gerekli"}), 400
     sql = "SELECT * FROM turknet WHERE 1=1"
     p = []
-    if ad:
-        sql += " AND UPPER(ad) LIKE ?"
-        p.append(f"%{ad}%")
-    if soyad:
-        sql += " AND UPPER(soyad) LIKE ?"
-        p.append(f"%{soyad}%")
-    if il:
-        sql += " AND UPPER(il) LIKE ?"
-        p.append(f"%{il}%")
-    if ilce:
-        sql += " AND UPPER(ilce) LIKE ?"
-        p.append(f"%{ilce}%")
+    if ad: sql += " AND UPPER(ad) LIKE ?"; p.append(f"%{ad}%")
+    if soyad: sql += " AND UPPER(soyad) LIKE ?"; p.append(f"%{soyad}%")
+    if il: sql += " AND UPPER(il) LIKE ?"; p.append(f"%{il}%")
+    if ilce: sql += " AND UPPER(ilce) LIKE ?"; p.append(f"%{ilce}%")
     res = query_db(sql + " LIMIT 20", p)
     return jsonify({"durum": "ok", "kaynak": "turknet", "toplam": len(res), "sonuc": res}) if res else (jsonify({"hata": "Kayıt yok"}), 404)
 
@@ -897,9 +719,7 @@ def ep_telekom_ad():
         return jsonify({"hata": "ad gerekli"}), 400
     sql = "SELECT * FROM telekom WHERE UPPER(adsoyad) LIKE ?"
     p = [f"%{ad}%"]
-    if il:
-        sql += " AND UPPER(adres) LIKE ?"
-        p.append(f"%{il}%")
+    if il: sql += " AND UPPER(adres) LIKE ?"; p.append(f"%{il}%")
     res = query_db(sql + " LIMIT 20", p)
     return jsonify({"durum": "ok", "kaynak": "telekom", "toplam": len(res), "sonuc": res}) if res else (jsonify({"hata": "Kayıt yok"}), 404)
 
@@ -933,9 +753,6 @@ def ep_il_ilce(il):
             ilceler.add(r["ilce"])
     return jsonify({"il": il, "ilce_sayisi": len(ilceler), "ilceler": sorted(list(ilceler))})
 
-# ============================================================
-# SİCİL SORGULARI
-# ============================================================
 @app.route("/sicil/adsoyad")
 def ep_sicil_ad():
     ad = request.args.get("ad", "").strip().upper()
@@ -944,29 +761,18 @@ def ep_sicil_ad():
         return jsonify({"hata": "ad veya soyad gerekli"}), 400
     sql = "SELECT * FROM sicil WHERE 1=1"
     p = []
-    if ad:
-        sql += " AND UPPER(kisi_adi) LIKE ?"
-        p.append(f"%{ad}%")
-    if soyad:
-        sql += " AND UPPER(kisi_soyad) LIKE ?"
-        p.append(f"%{soyad}%")
+    if ad: sql += " AND UPPER(kisi_adi) LIKE ?"; p.append(f"%{ad}%")
+    if soyad: sql += " AND UPPER(kisi_soyad) LIKE ?"; p.append(f"%{soyad}%")
     sql += " LIMIT 50"
     res = query_db(sql, p)
-    if res:
-        return jsonify({"durum": "ok", "toplam": len(res), "sonuc": res})
-    return jsonify({"hata": "Kayıt yok"}), 404
+    return jsonify({"durum": "ok", "toplam": len(res), "sonuc": res}) if res else (jsonify({"hata": "Kayıt yok"}), 404)
 
 @app.route("/sicil/tc/<tc>")
 def ep_sicil_tc(tc):
     tc = re.sub(r"\D", "", tc)
     res = query_db("SELECT * FROM sicil WHERE avukat_tc=? LIMIT 50", (tc,))
-    if res:
-        return jsonify({"durum": "ok", "toplam": len(res), "sonuc": res})
-    return jsonify({"hata": "Kayıt yok"}), 404
+    return jsonify({"durum": "ok", "toplam": len(res), "sonuc": res}) if res else (jsonify({"hata": "Kayıt yok"}), 404)
 
-# ============================================================
-# OSINT ROUTE'LARI
-# ============================================================
 @app.route("/osint/ip/<ip>")
 def ep_o_ip(ip):
     return jsonify({"durum": "ok", "sonuc": ip_info(ip)})
@@ -1071,19 +877,15 @@ def ep_o_ipb():
     ipler = data.get("ipler", [])
     if not isinstance(ipler, list) or not ipler:
         return jsonify({"hata": "ipler gerekli"}), 400
-    return jsonify({"durum": "ok", "toplam": len(ipler[:50]), "sonuc": {ip: ip_info(ip) for ip in ipler[:50]}})
+    return jsonify({"durum": "ok", "toplam": len(ipler[:50]),
+                    "sonuc": {ip: ip_info(ip) for ip in ipler[:50]}})
 
-# ============================================================
-# GENEL ENDPOINT'LER
-# ============================================================
 @app.route("/stats")
 def ep_stats():
     conn = sqlite3.connect(DB_PATH)
     c = conn.cursor()
-    stats = {
-        t: c.execute(f"SELECT count(*) FROM {t}").fetchone()[0]
-        for t in ["plaka", "tc", "gsm_tc", "telekom", "mernis", "turknet", "sicil"]
-    }
+    stats = {t: c.execute(f"SELECT count(*) FROM {t}").fetchone()[0]
+             for t in ["plaka", "tc", "gsm_tc", "telekom", "mernis", "turknet", "sicil"]}
     conn.close()
     return jsonify(stats)
 
@@ -1110,10 +912,8 @@ def ep_docs():
     conn = sqlite3.connect(DB_PATH)
     c = conn.cursor()
     try:
-        stats = {
-            t: c.execute(f"SELECT count(*) FROM {t}").fetchone()[0]
-            for t in ["plaka", "tc", "gsm_tc", "telekom", "mernis", "turknet", "sicil"]
-        }
+        stats = {t: c.execute(f"SELECT count(*) FROM {t}").fetchone()[0]
+                 for t in ["plaka", "tc", "gsm_tc", "telekom", "mernis", "turknet", "sicil"]}
     except Exception:
         stats = {}
     conn.close()
@@ -1233,9 +1033,6 @@ async function test(path) {{
 def ep_home():
     return "<body style='background:#000;color:#fff;font-family:sans-serif;padding:40px'><h1>WROX API</h1><p><a href='/docs' style='color:#4ade80'>/docs</a> | <a href='/telegram' style='color:#229ED9'>/telegram</a></p></body>"
 
-# ============================================================
-# KEEP-ALIVE
-# ============================================================
 def keep_alive():
     time.sleep(15)
     while True:
