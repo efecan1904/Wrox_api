@@ -14,7 +14,6 @@ app = Flask(__name__)
 
 DB_PATH = "wrox_api.db"
 BOT_DB_PATH = "bot.db"
-
 PLAKA_FILE = "Newton_Plaka_Data.txt"
 TC_FILE = "150k data tc ad soyad adres.txt"
 TELEKOM_FILE = "Turk_Telekom_Data_NewtonCheck.txt"
@@ -26,9 +25,7 @@ BOT_TOKEN = "9082687657:AAE_2U4Qj8ZDOnSmsZ4BwaFhciPnMIMM7oQ"
 ADMIN_IDS = {9018995687}
 API_URL = os.environ.get("RENDER_EXTERNAL_URL") or os.environ.get("WEB_URL", "https://wrox-api.onrender.com")
 
-# =========================================================
-# VERİTABANI (API)
-# =========================================================
+# ---------- VERİTABANI ----------
 def read_file_smart(path):
     with open(path, "rb") as f: raw = f.read()
     for enc in ("utf-8", "utf-8-sig", "iso-8859-9", "latin-1", "utf-16"):
@@ -196,9 +193,7 @@ def iban_valid(iban):
     try: return int(n) % 97 == 1
     except: return False
 
-# =========================================================
-# OSINT FONKSİYONLARI
-# =========================================================
+# ---------- OSINT ----------
 def ip_info(ip):
     try: return requests.get(f"http://ip-api.com/json/{ip}?fields=status,country,regionName,city,isp,org,as,query,lat,lon,timezone,proxy,hosting,mobile", timeout=10).json()
     except Exception as e: return {"hata": str(e)}
@@ -406,9 +401,7 @@ def abuse_check(ip):
         return r.json()
     except Exception as e: return {"hata": str(e)}
 
-# =========================================================
-# API ROUTELARI
-# =========================================================
+# ---------- API ROUTELARI ----------
 @app.route("/plaka/<plaka>")
 def ep_plaka(plaka):
     res = query_db("SELECT * FROM plaka WHERE plaka=?", (plaka.strip().upper(),))
@@ -608,15 +601,79 @@ body{background:#000;color:#fff;min-height:100vh;display:flex;align-items:center
 
 @app.route("/docs")
 def ep_docs():
-    return "<body style='background:#000;color:#fff;font-family:sans-serif;padding:40px'><h1>WROX API</h1><p>Kullanım için ana sayfaya dön.</p></body>"
+    conn = sqlite3.connect(DB_PATH); c = conn.cursor()
+    try: stats = {t: c.execute(f"SELECT count(*) FROM {t}").fetchone()[0] for t in ["plaka","tc","gsm_tc","telekom","mernis","turknet"]}
+    except: stats = {}
+    conn.close()
+    cards = [
+        ("🔍 TC Sorgu","TC ile birleşik tüm kayıtlar.","GET /tc/&lt;TC&gt;","/tc/18445070762"),
+        ("👤 Ad Soyad + İl/İlçe","Filtreli arama.","GET /adsoyad?ad=&amp;il=","/adsoyad?ad=ahmet&il=adana"),
+        ("🚗 Plaka","Plaka sorgu.","GET /plaka/&lt;PLAKA&gt;","/plaka/34KG4978"),
+        ("📱 GSM → TC","Telefondan TC.","GET /gsmtc/&lt;GSM&gt;","/gsmtc/5327151653"),
+        ("📞 TC → GSM","TC'den GSM.","GET /tcgsm/&lt;TC&gt;","/tcgsm/18445070762"),
+        ("📂 2015 Mernis","Mernis kaydı.","GET /2015mernis/tc/&lt;TC&gt;","/2015mernis/tc/18445070762"),
+        ("🌐 TürkNet","TürkNet kaydı.","GET /turknet/tc/&lt;TC&gt;","/turknet/tc/10003416746"),
+        ("✅ TC Doğrula","TC doğrulama.","GET /tc-dogrula/&lt;TC&gt;","/tc-dogrula/18445070762"),
+        ("✅ IBAN Doğrula","IBAN doğrulama.","GET /iban-dogrula/&lt;IBAN&gt;","/iban-dogrula/TR330006100519786457841326"),
+        ("🌍 OSINT IP","IP bilgisi.","GET /osint/ip/&lt;IP&gt;","/osint/ip/8.8.8.8"),
+        ("🔎 OSINT DNS","DNS kaydı.","GET /osint/dns/&lt;domain&gt;","/osint/dns/google.com"),
+        ("📄 OSINT Whois","Whois/RDAP.","GET /osint/whois/&lt;domain&gt;","/osint/whois/google.com"),
+        ("🔐 SSL","SSL sertifika.","GET /osint/cert/&lt;domain&gt;","/osint/cert/google.com"),
+        ("🧭 Subdomain","CRT.sh subdomain.","GET /osint/subdomain/&lt;domain&gt;","/osint/subdomain/google.com"),
+        ("🧠 Teknoloji","Teknoloji tespiti.","GET /osint/technology/&lt;domain&gt;","/osint/technology/google.com"),
+        ("🕰 Wayback","Wayback snapshot.","GET /osint/wayback/&lt;domain&gt;","/osint/wayback/google.com"),
+        ("✈️ Telegram","DM aç.","GET /telegram","/telegram"),
+        ("📊 Stats","Kayıt sayıları.","GET /stats","/stats"),
+    ]
+    card_html = "".join(f"""<div class="card"><h2>{t}</h2><div class="desc">{d}</div>
+    <span class="ep">{e}</span><a class="full-url" href="https://wrox-api.onrender.com{u}" target="_blank">https://wrox-api.onrender.com{u}</a>
+    <div class="test-box"><button onclick="test('{u}')">Test Et</button></div><div class="res-box"></div></div>""" for t,d,e,u in cards)
+    return f"""<!DOCTYPE html><html lang="tr"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>WROX API</title>
+<style>*{{margin:0;padding:0;box-sizing:border-box;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif}}
+body{{background:#000;color:#fff;line-height:1.6}}
+.top{{position:sticky;top:0;background:#0a0a0a;border-bottom:1px solid #1a1a1a;padding:16px 20px;display:flex;justify-content:space-between;align-items:center}}
+.top h1{{font-size:18px;letter-spacing:3px}} .top span{{font-size:11px;color:#666;background:#111;padding:4px 10px;border-radius:6px;border:1px solid #222}}
+.wrap{{max-width:900px;margin:0 auto;padding:24px 16px 60px}}
+.stats{{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin-bottom:28px}}
+.stat{{background:#0a0a0a;border:1px solid #1a1a1a;border-radius:12px;padding:14px;text-align:center}}
+.stat b{{display:block;font-size:20px}} .stat small{{font-size:10px;color:#555;text-transform:uppercase}}
+.card{{background:#0a0a0a;border:1px solid #1a1a1a;border-radius:14px;padding:20px;margin-bottom:16px}}
+.card h2{{font-size:15px;margin-bottom:6px}} .desc{{font-size:13px;color:#888;margin-bottom:12px}}
+.ep{{display:inline-block;background:#111;border:1px solid #222;color:#4ade80;font-family:monospace;font-size:12px;padding:6px 10px;border-radius:6px}}
+.full-url{{display:block;color:#60a5fa;font-family:monospace;font-size:11px;margin:6px 0;word-break:break-all;text-decoration:none}}
+.test-box{{display:flex;gap:8px;margin-top:10px}}
+.test-box button{{padding:10px 16px;border-radius:8px;border:none;background:#fff;color:#000;font-weight:700;font-size:13px;cursor:pointer}}
+.res-box{{margin-top:10px;padding:12px;border-radius:8px;background:#000;border:1px solid #1a1a1a;font-family:monospace;font-size:11px;color:#aaa;white-space:pre-wrap;word-break:break-word;max-height:220px;overflow:auto;display:none}}
+.res-box.show{{display:block}}
+</style></head><body>
+<div class="top"><h1>WROX API</h1><span>DOKÜMANTASYON</span></div>
+<div class="wrap">
+<div class="stats">
+<div class="stat"><b>{stats.get("plaka",0):,}</b><small>Plaka</small></div>
+<div class="stat"><b>{stats.get("tc",0):,}</b><small>TC Bilgi</small></div>
+<div class="stat"><b>{stats.get("gsm_tc",0):,}</b><small>GSM → TC</small></div>
+<div class="stat"><b>{stats.get("mernis",0):,}</b><small>2015 Mernis</small></div>
+<div class="stat"><b>{stats.get("turknet",0):,}</b><small>TürkNet</small></div>
+<div class="stat"><b>{stats.get("telekom",0):,}</b><small>Telekom</small></div>
+</div>
+{card_html}
+</div>
+<script>
+async function test(path) {{
+  const box = event.target.closest(".card").querySelector(".res-box");
+  box.classList.add("show"); box.textContent = "⏳ Sorgulanıyor...";
+  try {{
+    const res = await fetch(path);
+    box.textContent = JSON.stringify(await res.json(), null, 2);
+  }} catch (e) {{ box.textContent = "❌ " + e.message; }}
+}}
+</script></body></html>"""
 
 @app.route("/")
 def ep_home():
     return "<body style='background:#000;color:#fff;font-family:sans-serif;padding:40px'><h1>WROX API</h1><p><a href='/docs' style='color:#4ade80'>/docs</a> | <a href='/telegram' style='color:#229ED9'>/telegram</a></p></body>"
 
-# =========================================================
-# BOT KATMANI
-# =========================================================
+# ---------- BOT ----------
 def bdb():
     conn = sqlite3.connect(BOT_DB_PATH); conn.row_factory = sqlite3.Row; return conn
 
@@ -627,7 +684,6 @@ def init_bot():
     c.execute("CREATE TABLE IF NOT EXISTS channels (id INTEGER PRIMARY KEY AUTOINCREMENT, chat_id TEXT, title TEXT, link TEXT)")
     c.execute("CREATE TABLE IF NOT EXISTS stats (tip TEXT PRIMARY KEY, count INTEGER DEFAULT 0)")
     c.execute("CREATE TABLE IF NOT EXISTS history (uid INTEGER, tip TEXT, deger TEXT, ts TEXT)")
-    c.execute("CREATE TABLE IF NOT EXISTS favs (uid INTEGER, tip TEXT, deger TEXT, PRIMARY KEY(uid,tip,deger))")
     for aid in ADMIN_IDS: c.execute("INSERT OR IGNORE INTO admins VALUES (?)", (aid,))
     c.connection.commit(); c.connection.close()
 
@@ -653,7 +709,7 @@ def b_bump(tip):
     c.execute("INSERT INTO stats (tip, count) VALUES (?,1) ON CONFLICT(tip) DO UPDATE SET count=count+1", (tip,))
     c.connection.commit(); c.connection.close()
 
-def b_history_add(uid, tip, deger):
+def b_history(uid, tip, deger):
     c = bdb().cursor()
     c.execute("INSERT INTO history VALUES (?,?,?,?)", (uid, tip, deger, datetime.now().isoformat()))
     c.connection.commit(); c.connection.close()
@@ -706,7 +762,7 @@ async def b_ask_join(update, ctx):
     kb = [[InlineKeyboardButton(ch["title"], url=ch["link"])] for ch in chs]
     kb.append([InlineKeyboardButton("✅ Katıldım", callback_data="check_join")])
     t = update.callback_query.message if update.callback_query else update.message
-    await t.reply_text("⚠️ Devam etmek için kanallara katıl:", reply_markup=InlineKeyboardMarkup(kb))
+    await t.reply_text("⚠️ Kanallara katıl:", reply_markup=InlineKeyboardMarkup(kb))
 
 def b_main_menu(uid):
     kb = [
@@ -715,7 +771,6 @@ def b_main_menu(uid):
         [InlineKeyboardButton("📞 TC → GSM", callback_data="q_tcgsm"), InlineKeyboardButton("📂 Mernis", callback_data="q_mernis")],
         [InlineKeyboardButton("🌐 TürkNet", callback_data="q_turknet"), InlineKeyboardButton("✅ TC Doğrula", callback_data="q_tcdogrula")],
         [InlineKeyboardButton("🛡 OSINT", callback_data="osint_menu"), InlineKeyboardButton("🕘 Geçmiş", callback_data="history")],
-        [InlineKeyboardButton("⭐ Favoriler", callback_data="favs"), InlineKeyboardButton("ℹ️ Yardım", callback_data="help")],
         [InlineKeyboardButton("🌐 Sitem", url=API_URL), InlineKeyboardButton("✈️ İletişim", url=f"https://t.me/{TELEGRAM_USERNAME}")],
     ]
     if b_is_admin(uid): kb.append([InlineKeyboardButton("🛠 Admin Panel", callback_data="admin")])
@@ -728,7 +783,6 @@ def b_admin_menu():
         [InlineKeyboardButton("👑 Admin Ekle", callback_data="adm_addadmin"), InlineKeyboardButton("❌ Admin Çıkar", callback_data="adm_deladmin")],
         [InlineKeyboardButton("📢 Duyuru", callback_data="adm_broadcast"), InlineKeyboardButton("📌 Kanal Ekle", callback_data="adm_addch")],
         [InlineKeyboardButton("🗑 Kanal Sil", callback_data="adm_delch"), InlineKeyboardButton("📋 Kanallar", callback_data="adm_listch")],
-        [InlineKeyboardButton("🗑 Kullanıcıları Temizle", callback_data="adm_wipe"), InlineKeyboardButton("📈 Son Sorgular", callback_data="adm_last")],
         [InlineKeyboardButton("⬅️ Menü", callback_data="menu")],
     ]
     return InlineKeyboardMarkup(kb)
@@ -739,86 +793,56 @@ def b_osint_menu():
         [InlineKeyboardButton("📄 Whois", callback_data="os_whois"), InlineKeyboardButton("🔐 SSL", callback_data="os_cert")],
         [InlineKeyboardButton("🧭 Subdomain", callback_data="os_sub"), InlineKeyboardButton("🧠 Teknoloji", callback_data="os_tech")],
         [InlineKeyboardButton("📧 Email Format", callback_data="os_email"), InlineKeyboardButton("🕰 Wayback", callback_data="os_wayback")],
-        [InlineKeyboardButton("🌐 URL Bilgi", callback_data="os_url"), InlineKeyboardButton("📞 GSM Operatör", callback_data="os_gsm")],
         [InlineKeyboardButton("⬅️ Menü", callback_data="menu")],
     ]
     return InlineKeyboardMarkup(kb)
 
 async def b_start(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     u = update.effective_user; b_register(u)
-    if b_is_banned(u.id): await update.message.reply_text("🚫 Hesabın banlandı."); return
+    if b_is_banned(u.id): await update.message.reply_text("🚫 Banlısın."); return
     if not await b_check_channels(ctx, u.id): await b_ask_join(update, ctx); return
-    await update.message.reply_text(
-        f"👋 Hoş geldin <b>{u.first_name}</b>\n\nWROX Sorgu Botu. Menüden seç:",
-        reply_markup=b_main_menu(u.id), parse_mode="HTML")
+    await update.message.reply_text(f"👋 Hoş geldin <b>{u.first_name}</b>\n\nMenüden seç:",
+                                    reply_markup=b_main_menu(u.id), parse_mode="HTML")
 
-async def b_help(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text(
-        "ℹ️ <b>Komutlar</b>\n\n/start — Menü\n/tc &lt;tc&gt;\n/adsoyad &lt;ad&gt; &lt;soyad&gt;\n/plaka &lt;plaka&gt;\n/gsm &lt;gsm&gt;\n/istatistik\n/favori\n/gecmis\n/yardim",
-        parse_mode="HTML")
-
-async def b_tc_cmd(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+async def b_tc_cmd(update, ctx):
     if not ctx.args: await update.message.reply_text("Kullanım: /tc 12345678901"); return
-    res = api_get(f"/tc/{ctx.args[0]}")
-    b_bump("tc"); b_history_add(update.effective_user.id, "tc", ctx.args[0])
+    res = api_get(f"/tc/{ctx.args[0]}"); b_bump("tc"); b_history(update.effective_user.id, "tc", ctx.args[0])
     await update.message.reply_text(b_fmt(res)[:4000], parse_mode="HTML")
 
-async def b_adsoyad_cmd(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+async def b_adsoyad_cmd(update, ctx):
     if len(ctx.args) < 2: await update.message.reply_text("Kullanım: /adsoyad Ahmet Yılmaz"); return
     res = api_get("/adsoyad", {"ad": ctx.args[0], "soyad": " ".join(ctx.args[1:])})
-    b_bump("adsoyad"); b_history_add(update.effective_user.id, "adsoyad", " ".join(ctx.args))
+    b_bump("adsoyad"); b_history(update.effective_user.id, "adsoyad", " ".join(ctx.args))
     await update.message.reply_text(b_fmt(res)[:4000], parse_mode="HTML")
 
-async def b_plaka_cmd(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+async def b_plaka_cmd(update, ctx):
     if not ctx.args: await update.message.reply_text("Kullanım: /plaka 34KG4978"); return
-    res = api_get(f"/plaka/{ctx.args[0]}")
-    b_bump("plaka"); b_history_add(update.effective_user.id, "plaka", ctx.args[0])
+    res = api_get(f"/plaka/{ctx.args[0]}"); b_bump("plaka"); b_history(update.effective_user.id, "plaka", ctx.args[0])
     await update.message.reply_text(b_fmt(res)[:4000], parse_mode="HTML")
 
-async def b_gsm_cmd(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+async def b_gsm_cmd(update, ctx):
     if not ctx.args: await update.message.reply_text("Kullanım: /gsm 5327151653"); return
-    res = api_get(f"/gsmtc/{ctx.args[0]}")
-    b_bump("gsmtc"); b_history_add(update.effective_user.id, "gsmtc", ctx.args[0])
+    res = api_get(f"/gsmtc/{ctx.args[0]}"); b_bump("gsmtc"); b_history(update.effective_user.id, "gsmtc", ctx.args[0])
     await update.message.reply_text(b_fmt(res)[:4000], parse_mode="HTML")
-
-async def b_stats_cmd(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
-    s = api_get("/stats")
-    await update.message.reply_text("📊 <b>API İstatistik</b>\n\n"+b_fmt(s), parse_mode="HTML")
-
-async def b_fav_cmd(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
-    c = bdb().cursor(); c.execute("SELECT tip, deger FROM favs WHERE uid=?", (update.effective_user.id,))
-    rows = c.fetchall(); c.connection.close()
-    txt = "⭐ <b>Favoriler</b>\n\n" + ("\n".join(f"• {r['tip']}: {r['deger']}" for r in rows) or "Boş")
-    await update.message.reply_text(txt, parse_mode="HTML")
-
-async def b_history_cmd(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
-    c = bdb().cursor(); c.execute("SELECT tip, deger, ts FROM history WHERE uid=? ORDER BY ts DESC LIMIT 20", (update.effective_user.id,))
-    rows = c.fetchall(); c.connection.close()
-    txt = "🕘 <b>Son Sorgular</b>\n\n" + ("\n".join(f"• {r['tip']}: {r['deger']} ({r['ts'][:16]})" for r in rows) or "Boş")
-    await update.message.reply_text(txt, parse_mode="HTML")
 
 async def b_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     q = update.callback_query; await q.answer()
     u = q.from_user; b_register(u)
     if b_is_banned(u.id): await q.edit_message_text("🚫 Banlısın."); return
     d = q.data
-    if d == "menu": await q.edit_message_text("📋 Ana Menü:", reply_markup=b_main_menu(u.id)); return
-    if d == "help": await q.edit_message_text("ℹ️ /yardim yaz.", reply_markup=b_main_menu(u.id)); return
-    if d == "history": await q.edit_message_text("🕘 /gecmis yaz.", reply_markup=b_main_menu(u.id)); return
-    if d == "favs": await q.edit_message_text("⭐ /favori yaz.", reply_markup=b_main_menu(u.id)); return
+    if d == "menu": await q.edit_message_text("📋 Menü:", reply_markup=b_main_menu(u.id)); return
     if d == "check_join":
-        if await b_check_channels(ctx, u.id):
-            await q.edit_message_text("✅ Katıldın! Menü:", reply_markup=b_main_menu(u.id))
-        else: await q.answer("❌ Hâlâ katılmadın!", show_alert=True)
+        if await b_check_channels(ctx, u.id): await q.edit_message_text("✅ Katıldın!", reply_markup=b_main_menu(u.id))
+        else: await q.answer("❌ Katılmadın!", show_alert=True)
         return
     if d == "osint_menu": await q.edit_message_text("🛡 OSINT:", reply_markup=b_osint_menu()); return
     if d.startswith("q_"):
         tip = d[2:]; ctx.user_data["tip"] = tip
-        prompts = {"tc":"🔍 TC (11 hane):","adsoyad":"👤 Ad Soyad:","plaka":"🚗 Plaka (34KG4978):","gsmtc":"📱 GSM (5xx...):","tcgsm":"📞 TC:","mernis":"📂 TC:","turknet":"🌐 TC:","tcdogrula":"✅ TC:"}
-        await q.edit_message_text(prompts.get(tip,"Değer:"), parse_mode="HTML"); return 1
+        prompts = {"tc":"TC (11 hane):","adsoyad":"Ad Soyad:","plaka":"Plaka:","gsmtc":"GSM:","tcgsm":"TC:","mernis":"TC:","turknet":"TC:","tcdogrula":"TC:"}
+        await q.edit_message_text(prompts.get(tip,"Değer:")); return 1
     if d.startswith("os_"):
         tip = d[3:]; ctx.user_data["tip"] = tip
-        prompts = {"ip":"IP:","dns":"Domain:","whois":"Domain:","cert":"Domain:","sub":"Domain:","tech":"Domain:","email":"E-posta:","wayback":"Domain:","url":"URL:","gsm":"GSM:"}
+        prompts = {"ip":"IP:","dns":"Domain:","whois":"Domain:","cert":"Domain:","sub":"Domain:","tech":"Domain:","email":"E-posta:","wayback":"Domain:"}
         await q.edit_message_text(prompts.get(tip,"Değer:")); return 1
     if d == "admin":
         if not b_is_admin(u.id): await q.answer("Yetkin yok.", show_alert=True); return
@@ -832,22 +856,14 @@ async def b_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         if not b_is_admin(u.id): return
         c = bdb().cursor(); c.execute("SELECT uid, username, first_name, banned FROM users LIMIT 30")
         rows = c.fetchall(); c.connection.close()
-        txt = "👥 <b>Kullanıcılar</b>\n\n" + "\n".join(f"• <code>{r['uid']}</code> @{r['username'] or '-'} ({r['first_name'] or '-'}) {'🚫' if r['banned'] else ''}" for r in rows)
-        await q.edit_message_text(txt, reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Admin", callback_data="admin")]]), parse_mode="HTML"); return
-    if d == "adm_last":
-        if not b_is_admin(u.id): return
-        c = bdb().cursor(); c.execute("SELECT uid, tip, deger, ts FROM history ORDER BY ts DESC LIMIT 20")
-        rows = c.fetchall(); c.connection.close()
-        txt = "📈 <b>Son Sorgular</b>\n\n" + ("\n".join(f"• {r['uid']} {r['tip']}: {r['deger']} ({r['ts'][:16]})" for r in rows) or "Yok")
+        txt = "👥 <b>Kullanıcılar</b>\n\n" + "\n".join(f"• <code>{r['uid']}</code> @{r['username'] or '-'} {'🚫' if r['banned'] else ''}" for r in rows)
         await q.edit_message_text(txt, reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Admin", callback_data="admin")]]), parse_mode="HTML"); return
     if d == "adm_ban": ctx.user_data["adm_action"] = "ban"; await q.edit_message_text("Banlanacak ID:"); return 2
     if d == "adm_unban": ctx.user_data["adm_action"] = "unban"; await q.edit_message_text("Ban kaldırılacak ID:"); return 2
     if d == "adm_addadmin": ctx.user_data["adm_action"] = "addadmin"; await q.edit_message_text("Admin yapılacak ID:"); return 2
     if d == "adm_deladmin": ctx.user_data["adm_action"] = "deladmin"; await q.edit_message_text("Adminliği alınacak ID:"); return 2
     if d == "adm_broadcast": ctx.user_data["adm_action"] = "broadcast"; await q.edit_message_text("📢 Duyuru:"); return 2
-    if d == "adm_addch":
-        ctx.user_data["adm_action"] = "addch"
-        await q.edit_message_text("Format:\n<code>@kanal | Ad | https://t.me/kanal</code>", parse_mode="HTML"); return 2
+    if d == "adm_addch": ctx.user_data["adm_action"] = "addch"; await q.edit_message_text("Format: @kanal | Ad | Link"); return 2
     if d == "adm_delch":
         chs = b_channels()
         if not chs: await q.edit_message_text("Kanal yok."); return
@@ -858,9 +874,6 @@ async def b_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         chs = b_channels()
         txt = "📋 <b>Kanallar</b>\n\n" + ("\n".join(f"• {ch['title']} ({ch['chat_id']})" for ch in chs) or "Yok")
         await q.edit_message_text(txt, reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Admin", callback_data="admin")]]), parse_mode="HTML"); return
-    if d == "adm_wipe":
-        c = bdb().cursor(); c.execute("DELETE FROM users WHERE uid NOT IN (SELECT uid FROM admins)"); c.connection.commit(); c.connection.close()
-        await q.edit_message_text("✅ Silindi.", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Admin", callback_data="admin")]])); return
     if d.startswith("delch_"):
         cid = int(d.split("_")[1])
         c = bdb().cursor(); c.execute("DELETE FROM channels WHERE id=?", (cid,)); c.connection.commit(); c.connection.close()
@@ -918,27 +931,21 @@ async def b_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     elif tip == "tech": res = api_get(f"/osint/technology/{txt}")
     elif tip == "email": res = api_get(f"/osint/email-format/{txt}")
     elif tip == "wayback": res = api_get(f"/osint/wayback/{txt}")
-    elif tip == "url": res = api_get(f"/osint/url?u={txt}")
-    elif tip == "gsm": res = api_get(f"/osint/gsm-tasiyici/{txt}")
     else: res = {"hata": "Bilinmeyen tip"}
-    b_bump(tip); b_history_add(u.id, tip, txt)
+    b_bump(tip); b_history(u.id, tip, txt)
     await update.message.reply_text(b_fmt(res)[:4000], reply_markup=b_main_menu(u.id), parse_mode="HTML")
     ctx.user_data["tip"] = None
 
 def run_bot():
     print("[BOT] Başlatılıyor...")
-    app_bot = Application.builder().token(BOT_TOKEN).build()
-    app_bot.add_handler(CommandHandler("start", b_start))
-    app_bot.add_handler(CommandHandler("yardim", b_help))
-    app_bot.add_handler(CommandHandler("tc", b_tc_cmd))
-    app_bot.add_handler(CommandHandler("adsoyad", b_adsoyad_cmd))
-    app_bot.add_handler(CommandHandler("plaka", b_plaka_cmd))
-    app_bot.add_handler(CommandHandler("gsm", b_gsm_cmd))
-    app_bot.add_handler(CommandHandler("istatistik", b_stats_cmd))
-    app_bot.add_handler(CommandHandler("favori", b_fav_cmd))
-    app_bot.add_handler(CommandHandler("gecmis", b_history_cmd))
+    application = Application.builder().token(BOT_TOKEN).build()
+    application.add_handler(CommandHandler("start", b_start))
+    application.add_handler(CommandHandler("tc", b_tc_cmd))
+    application.add_handler(CommandHandler("adsoyad", b_adsoyad_cmd))
+    application.add_handler(CommandHandler("plaka", b_plaka_cmd))
+    application.add_handler(CommandHandler("gsm", b_gsm_cmd))
     conv = ConversationHandler(
-        entry_points=[CallbackQueryHandler(b_button, pattern="^(q_.*|os_.*|admin|adm_.*|delch_.*|menu|check_join|osint_menu|history|favs|help)$")],
+        entry_points=[CallbackQueryHandler(b_button, pattern="^(q_.*|os_.*|admin|adm_.*|delch_.*|menu|check_join|osint_menu|history)$")],
         states={
             1: [MessageHandler(filters.TEXT & ~filters.COMMAND, b_text)],
             2: [MessageHandler(filters.TEXT & ~filters.COMMAND, b_text)],
@@ -946,22 +953,21 @@ def run_bot():
         fallbacks=[CommandHandler("start", b_start)],
         allow_reentry=True
     )
-    app_bot.add_handler(conv)
+    application.add_handler(conv)
     print("[BOT] Polling başlıyor...")
-    app_bot.run_polling(drop_pending_updates=True)
+    application.run_polling(drop_pending_updates=True)
 
 def keep_alive():
     time.sleep(15)
     while True:
         try:
             if API_URL:
-                r = requests.get(API_URL.rstrip("/"), timeout=15)
-                print(f"[KEEP-ALIVE] {API_URL} -> {r.status_code}")
-        except Exception as e:
-            print(f"[KEEP-ALIVE] {e}")
+                requests.get(API_URL.rstrip("/"), timeout=15)
+        except: pass
         time.sleep(300)
 
 if __name__ == "__main__":
+    port = int(os.environ.get("PORT", 8080))
+    threading.Thread(target=lambda: app.run(host="0.0.0.0", port=port, use_reloader=False), daemon=True).start()
     threading.Thread(target=keep_alive, daemon=True).start()
-    threading.Thread(target=lambda: app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 8080)), use_reloader=False), daemon=True).start()
     run_bot()
