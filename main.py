@@ -198,7 +198,6 @@ def iban_valid(iban):
     try: return int(numeric) % 97 == 1
     except: return False
 
-# ---------- OSINT ----------
 def ip_info(ip):
     try:
         r = requests.get(f"http://ip-api.com/json/{ip}?fields=status,country,regionName,city,isp,org,as,query,lat,lon,timezone,proxy,hosting,mobile", timeout=10)
@@ -426,7 +425,6 @@ def abuse_check(ip):
         return r.json()
     except Exception as e: return {"hata": str(e)}
 
-# ---------- ENDPOINTLER ----------
 @app.route("/plaka/<plaka>")
 def ep_plaka(plaka):
     res = query_db("SELECT * FROM plaka WHERE plaka=?", (plaka.strip().upper(),))
@@ -672,7 +670,6 @@ def ep_osint_ip_bulk():
     if not isinstance(ipler, list) or not ipler: return jsonify({"hata": "ipler listesi gerekli"}), 400
     return jsonify({"durum": "ok", "toplam": len(ipler[:50]), "sonuc": {ip: ip_info(ip) for ip in ipler[:50]}})
 
-# ---------- TELEGRAM DM ----------
 @app.route("/telegram")
 def page_telegram():
     html = """<!DOCTYPE html>
@@ -740,6 +737,127 @@ def ep_tg_gonder():
         return jsonify({"hata": j.get("description", "Telegram hatası")}), 500
     except Exception as e: return jsonify({"hata": str(e)}), 500
 
+@app.route("/docs")
+def api_docs():
+    html = """<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>WROX API - Dokümantasyon</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif}
+body{background:#000;color:#fff;line-height:1.6}
+.top{position:sticky;top:0;background:#0a0a0a;border-bottom:1px solid #1a1a1a;padding:16px 20px;display:flex;justify-content:space-between;align-items:center;z-index:10}
+.top h1{font-size:18px;letter-spacing:3px;font-weight:800}
+.top span{font-size:11px;color:#666;background:#111;padding:4px 10px;border-radius:6px;border:1px solid #222}
+.wrap{max-width:900px;margin:0 auto;padding:24px 16px 60px}
+.card{background:#0a0a0a;border:1px solid #1a1a1a;border-radius:14px;padding:20px;margin-bottom:16px}
+.card h2{font-size:15px;margin-bottom:6px;color:#fff}
+.desc{font-size:13px;color:#888;margin-bottom:12px}
+.ep{display:inline-block;background:#111;border:1px solid #222;color:#4ade80;font-family:monospace;font-size:12px;padding:6px 10px;border-radius:6px;margin-bottom:10px}
+.full-url{display:block;color:#60a5fa;font-family:monospace;font-size:11px;text-decoration:none;margin-bottom:10px;word-break:break-all}
+.full-url:hover{text-decoration:underline}
+.test-box{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
+.test-box input{flex:1;min-width:160px;padding:10px 12px;border-radius:8px;border:1px solid #222;background:#000;color:#fff;font-size:13px;outline:none}
+.test-box button{padding:10px 16px;border-radius:8px;border:none;background:#fff;color:#000;font-weight:700;font-size:13px;cursor:pointer}
+.res-box{margin-top:10px;padding:12px;border-radius:8px;background:#000;border:1px solid #1a1a1a;font-family:monospace;font-size:11px;color:#aaa;white-space:pre-wrap;word-break:break-word;max-height:220px;overflow:auto;display:none}
+.res-box.show{display:block}
+</style>
+</head>
+<body>
+<div class="top"><h1>WROX API</h1><span>DOKÜMANTASYON</span></div>
+<div class="wrap">
+  <div class="card">
+    <h2>🔍 TC Sorgu</h2>
+    <div class="desc">TC ile Mernis, TürkNet, TC Bilgi ve GSM bilgilerini getirir.</div>
+    <span class="ep">GET /tc/&lt;TC&gt;</span>
+    <a class="full-url" href="https://wrox-api.onrender.com/tc/18445070762" target="_blank">https://wrox-api.onrender.com/tc/18445070762</a>
+    <div class="test-box"><input id="tcIn" value="18445070762"><button onclick="test('/tc/'+tcIn.value)">Test Et</button></div>
+    <div class="res-box"></div>
+  </div>
+  <div class="card">
+    <h2>👤 Ad Soyad + İl/İlçe</h2>
+    <div class="desc">Filtreli arama.</div>
+    <span class="ep">GET /adsoyad?ad=&amp;soyad=&amp;il=</span>
+    <a class="full-url" href="https://wrox-api.onrender.com/adsoyad?ad=ahmet&il=adana" target="_blank">https://wrox-api.onrender.com/adsoyad?ad=ahmet&il=adana</a>
+    <div class="test-box">
+      <input id="adIn" value="ahmet"><input id="soyadIn" value="aydoğdu"><input id="ilIn" value="adana">
+      <button onclick="test('/adsoyad?ad='+encodeURIComponent(adIn.value)+'&soyad='+encodeURIComponent(soyadIn.value)+'&il='+encodeURIComponent(ilIn.value))">Test Et</button>
+    </div>
+    <div class="res-box"></div>
+  </div>
+  <div class="card">
+    <h2>🚗 Plaka Sorgu</h2>
+    <div class="desc">Plaka kodundan araç/kişi bilgisi.</div>
+    <span class="ep">GET /plaka/&lt;PLAKA&gt;</span>
+    <a class="full-url" href="https://wrox-api.onrender.com/plaka/34KG4978" target="_blank">https://wrox-api.onrender.com/plaka/34KG4978</a>
+    <div class="test-box"><input id="plakaIn" value="34KG4978"><button onclick="test('/plaka/'+plakaIn.value)">Test Et</button></div>
+    <div class="res-box"></div>
+  </div>
+  <div class="card">
+    <h2>📱 GSM → TC</h2>
+    <div class="desc">Telefon numarasından TC.</div>
+    <span class="ep">GET /gsmtc/&lt;GSM&gt;</span>
+    <a class="full-url" href="https://wrox-api.onrender.com/gsmtc/5327151653" target="_blank">https://wrox-api.onrender.com/gsmtc/5327151653</a>
+    <div class="test-box"><input id="gsmIn" value="5327151653"><button onclick="test('/gsmtc/'+gsmIn.value)">Test Et</button></div>
+    <div class="res-box"></div>
+  </div>
+  <div class="card">
+    <h2>📞 TC → GSM</h2>
+    <div class="desc">TC'den GSM numaraları.</div>
+    <span class="ep">GET /tcgsm/&lt;TC&gt;</span>
+    <a class="full-url" href="https://wrox-api.onrender.com/tcgsm/18445070762" target="_blank">https://wrox-api.onrender.com/tcgsm/18445070762</a>
+    <div class="test-box"><input id="tcgsmIn" value="18445070762"><button onclick="test('/tcgsm/'+tcgsmIn.value)">Test Et</button></div>
+    <div class="res-box"></div>
+  </div>
+  <div class="card">
+    <h2>📂 2015 Mernis</h2>
+    <div class="desc">Mernis kaydı.</div>
+    <span class="ep">GET /2015mernis/tc/&lt;TC&gt;</span>
+    <a class="full-url" href="https://wrox-api.onrender.com/2015mernis/tc/18445070762" target="_blank">https://wrox-api.onrender.com/2015mernis/tc/18445070762</a>
+    <div class="test-box"><input id="mIn" value="18445070762"><button onclick="test('/2015mernis/tc/'+mIn.value)">Test Et</button></div>
+    <div class="res-box"></div>
+  </div>
+  <div class="card">
+    <h2>🌐 TürkNet</h2>
+    <div class="desc">TürkNet kaydı.</div>
+    <span class="ep">GET /turknet/tc/&lt;TC&gt;</span>
+    <a class="full-url" href="https://wrox-api.onrender.com/turknet/tc/10003416746" target="_blank">https://wrox-api.onrender.com/turknet/tc/10003416746</a>
+    <div class="test-box"><input id="tnIn" value="10003416746"><button onclick="test('/turknet/tc/'+tnIn.value)">Test Et</button></div>
+    <div class="res-box"></div>
+  </div>
+  <div class="card">
+    <h2>✈️ Telegram DM</h2>
+    <div class="desc">Mesaj gönder veya @exercan'a DM aç.</div>
+    <span class="ep">GET /telegram</span>
+    <a class="full-url" href="https://wrox-api.onrender.com/telegram" target="_blank">https://wrox-api.onrender.com/telegram</a>
+    <div class="test-box"><button onclick="location.href='/telegram'">Sayfayı Aç</button></div>
+  </div>
+  <div class="card">
+    <h2>📊 İstatistik</h2>
+    <div class="desc">Kayıt sayıları.</div>
+    <span class="ep">GET /stats</span>
+    <a class="full-url" href="https://wrox-api.onrender.com/stats" target="_blank">https://wrox-api.onrender.com/stats</a>
+    <div class="test-box"><button onclick="test('/stats')">Test Et</button></div>
+    <div class="res-box"></div>
+  </div>
+</div>
+<script>
+async function test(path) {
+  const box = event.target.closest(".card").querySelector(".res-box");
+  box.classList.add("show");
+  box.textContent = "⏳ Sorgulanıyor...";
+  try {
+    const res = await fetch(path);
+    box.textContent = JSON.stringify(await res.json(), null, 2);
+  } catch (e) { box.textContent = "❌ " + e.message; }
+}
+</script>
+</body>
+</html>"""
+    return html
+
 @app.route("/stats")
 def ep_stats():
     conn = sqlite3.connect(DB_PATH); c = conn.cursor()
@@ -757,7 +875,7 @@ def ep_ip():
 
 @app.route("/")
 def home():
-    return "<body style='background:#000;color:#fff;font-family:sans-serif;padding:40px'><h1>WROX API</h1><p><a href='/telegram' style='color:#4ade80'>/telegram</a> | <a href='/stats' style='color:#4ade80'>/stats</a></p></body>"
+    return "<body style='background:#000;color:#fff;font-family:sans-serif;padding:40px'><h1>WROX API</h1><p><a href='/docs' style='color:#4ade80'>/docs</a> | <a href='/telegram' style='color:#229ED9'>/telegram</a> | <a href='/stats' style='color:#4ade80'>/stats</a></p></body>"
 
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 8080)))
