@@ -201,7 +201,7 @@ def find_gsms_by_tc(tc):
                 if n: gsms.add(norm_gsm(n))
     return list(gsms)
 
-# ---------- ENDPOINTLER ----------
+# ---------- ENDPOINTLER (KEY KORUMASI YOK) ----------
 @app.route("/plaka/<plaka>")
 def ep_plaka(plaka):
     res = query_db("SELECT * FROM plaka WHERE plaka=?", (plaka.strip().upper(),))
@@ -260,35 +260,47 @@ def ep_adsoyad():
     soyad = request.args.get("soyad", "").strip().upper()
     il = request.args.get("il", "").strip().upper()
     ilce = request.args.get("ilce", "").strip().upper()
-    if not ad: return jsonify({"hata": "ad eksik"}), 400
+    mahalle = request.args.get("mahalle", "").strip().upper()
+    cadde = request.args.get("cadde", "").strip().upper()
+    cinsiyet = request.args.get("cinsiyet", "").strip().upper()
+    limit = min(int(request.args.get("limit", 20)), 100)
+    offset = int(request.args.get("offset", 0))
+    if not ad and not soyad: return jsonify({"hata": "ad veya soyad gerekli"}), 400
 
-    sql_m = "SELECT * FROM mernis WHERE UPPER(ad) LIKE ?"
-    params_m = [f"%{ad}%"]
-    if soyad: sql_m += " AND UPPER(soyad) LIKE ?"; params_m.append(f"%{soyad}%")
-    if il: sql_m += " AND UPPER(il) LIKE ?"; params_m.append(f"%{il}%")
-    if ilce: sql_m += " AND UPPER(ilce) LIKE ?"; params_m.append(f"%{ilce}%")
-    m_res = query_db(sql_m + " LIMIT 20", params_m)
+    sql_m = "SELECT * FROM mernis WHERE 1=1"
+    pm = []
+    if ad: sql_m += " AND UPPER(ad) LIKE ?"; pm.append(f"%{ad}%")
+    if soyad: sql_m += " AND UPPER(soyad) LIKE ?"; pm.append(f"%{soyad}%")
+    if il: sql_m += " AND UPPER(il) LIKE ?"; pm.append(f"%{il}%")
+    if ilce: sql_m += " AND UPPER(ilce) LIKE ?"; pm.append(f"%{ilce}%")
+    if mahalle: sql_m += " AND UPPER(mahalle) LIKE ?"; pm.append(f"%{mahalle}%")
+    if cadde: sql_m += " AND UPPER(cadde) LIKE ?"; pm.append(f"%{cadde}%")
+    if cinsiyet: sql_m += " AND UPPER(cinsiyet) = ?"; pm.append(cinsiyet)
+    sql_m += f" LIMIT {limit} OFFSET {offset}"
+    m_res = query_db(sql_m, pm)
 
-    base = f"%{ad}%"
-    params = [base]
+    base = f"%{ad or soyad}%"
+    ptc = [base]
     sql_tc = "SELECT * FROM tc WHERE UPPER(adsoyad) LIKE ?"
-    if soyad: sql_tc += " AND UPPER(adsoyad) LIKE ?"; params.append(f"%{soyad}%")
-    if il: sql_tc += " AND UPPER(adres) LIKE ?"; params.append(f"%{il}%")
-    if ilce: sql_tc += " AND UPPER(adres) LIKE ?"; params.append(f"%{ilce}%")
-    tc_res = query_db(sql_tc + " LIMIT 20", params)
+    if soyad: sql_tc += " AND UPPER(adsoyad) LIKE ?"; ptc.append(f"%{soyad}%")
+    if il: sql_tc += " AND UPPER(adres) LIKE ?"; ptc.append(f"%{il}%")
+    if ilce: sql_tc += " AND UPPER(adres) LIKE ?"; ptc.append(f"%{ilce}%")
+    sql_tc += f" LIMIT {limit} OFFSET {offset}"
+    tc_res = query_db(sql_tc, ptc)
 
     sql_tn = "SELECT * FROM turknet WHERE UPPER(ad) LIKE ?"
-    params_tn = [f"%{ad}%"]
-    if soyad: sql_tn += " AND UPPER(soyad) LIKE ?"; params_tn.append(f"%{soyad}%")
-    if il: sql_tn += " AND UPPER(il) LIKE ?"; params_tn.append(f"%{il}%")
-    if ilce: sql_tn += " AND UPPER(ilce) LIKE ?"; params_tn.append(f"%{ilce}%")
-    tn_res = query_db(sql_tn + " LIMIT 20", params_tn)
+    ptn = [f"%{ad or soyad}%"]
+    if soyad: sql_tn += " AND UPPER(soyad) LIKE ?"; ptn.append(f"%{soyad}%")
+    if il: sql_tn += " AND UPPER(il) LIKE ?"; ptn.append(f"%{il}%")
+    if ilce: sql_tn += " AND UPPER(ilce) LIKE ?"; ptn.append(f"%{ilce}%")
+    sql_tn += f" LIMIT {limit} OFFSET {offset}"
+    tn_res = query_db(sql_tn, ptn)
 
     sonuc = [{"kaynak": "2015mernis", **r} for r in m_res] + \
             [{"kaynak": "turknet", **r} for r in tn_res] + \
             [{"kaynak": "tc", **r} for r in tc_res]
 
-    if sonuc: return jsonify({"durum": "ok", "toplam": len(sonuc), "sonuc": sonuc})
+    if sonuc: return jsonify({"durum": "ok", "toplam": len(sonuc), "limit": limit, "offset": offset, "sonuc": sonuc})
     return jsonify({"hata": "Kayıt yok"}), 404
 
 @app.route("/turknet/adsoyad")
@@ -297,14 +309,31 @@ def ep_turknet_adsoyad():
     soyad = request.args.get("soyad", "").strip().upper()
     il = request.args.get("il", "").strip().upper()
     ilce = request.args.get("ilce", "").strip().upper()
-    if not ad: return jsonify({"hata": "ad eksik"}), 400
-    sql = "SELECT * FROM turknet WHERE UPPER(ad) LIKE ?"
-    params = [f"%{ad}%"]
+    limit = min(int(request.args.get("limit", 20)), 100)
+    if not ad and not soyad: return jsonify({"hata": "ad veya soyad gerekli"}), 400
+    sql = "SELECT * FROM turknet WHERE 1=1"
+    params = []
+    if ad: sql += " AND UPPER(ad) LIKE ?"; params.append(f"%{ad}%")
     if soyad: sql += " AND UPPER(soyad) LIKE ?"; params.append(f"%{soyad}%")
     if il: sql += " AND UPPER(il) LIKE ?"; params.append(f"%{il}%")
     if ilce: sql += " AND UPPER(ilce) LIKE ?"; params.append(f"%{ilce}%")
-    res = query_db(sql + " LIMIT 20", params)
+    sql += f" LIMIT {limit}"
+    res = query_db(sql, params)
     if res: return jsonify({"durum": "ok", "kaynak": "turknet", "toplam": len(res), "sonuc": res})
+    return jsonify({"hata": "Kayıt yok"}), 404
+
+@app.route("/telekom/adsoyad")
+def ep_telekom_adsoyad():
+    ad = request.args.get("ad", "").strip().upper()
+    il = request.args.get("il", "").strip().upper()
+    limit = min(int(request.args.get("limit", 20)), 100)
+    if not ad: return jsonify({"hata": "ad gerekli"}), 400
+    sql = "SELECT * FROM telekom WHERE UPPER(adsoyad) LIKE ?"
+    params = [f"%{ad}%"]
+    if il: sql += " AND UPPER(adres) LIKE ?"; params.append(f"%{il}%")
+    sql += f" LIMIT {limit}"
+    res = query_db(sql, params)
+    if res: return jsonify({"durum": "ok", "kaynak": "telekom", "toplam": len(res), "sonuc": res})
     return jsonify({"hata": "Kayıt yok"}), 404
 
 @app.route("/stats")
@@ -313,6 +342,10 @@ def ep_stats():
     stats = {tbl: c.execute(f"SELECT count(*) FROM {tbl}").fetchone()[0] for tbl in ["plaka", "tc", "gsm_tc", "telekom", "mernis", "turknet"]}
     conn.close()
     return jsonify(stats)
+
+@app.route("/health")
+def ep_health():
+    return jsonify({"durum": "ok", "mesaj": "WROX API çalışıyor"})
 
 @app.route("/ip")
 def ep_ip():
@@ -327,6 +360,186 @@ def api_docs():
         stats = {tbl: c.execute(f"SELECT count(*) FROM {tbl}").fetchone()[0] for tbl in ["plaka", "tc", "gsm_tc", "telekom", "mernis", "turknet"]}
     except: stats = {}
     conn.close()
+
+    def stat_card(name, count):
+        return f'<div class="stat"><b>{count:,}</b><small>{name}</small></div>'
+
+    def card(title, desc, endpoint, full_url, inputs, btn_call):
+        inp_html = "".join([f'<input id="{i[0]}" placeholder="{i[1]}" value="{i[2]}">' for i in inputs])
+        return f'''
+        <div class="card">
+          <h2>{title}</h2>
+          <div class="desc">{desc}</div>
+          <div class="url-box">
+            <span class="ep">{endpoint}</span>
+            <a class="full-url" href="{full_url}" target="_blank">{full_url}</a>
+          </div>
+          <div class="test-box">{inp_html}<button onclick="{btn_call}">Test Et</button></div>
+          <div class="res-box"></div>
+        </div>'''
+
+    cards = ""
+    cards += card("🔍 TC Sorgu (Birleşik)", "TC ile Mernis, TürkNet, TC Bilgi ve GSM bilgilerini getirir.", "GET /tc/&lt;TC&gt;", "https://wrox-api.onrender.com/tc/18445070762", [("tcIn","TC","18445070762")], "test('/tc/'+tcIn.value)")
+    cards += card("👤 Ad Soyad + İl / İlçe Sorgu", "Tüm kaynaklarda ad, soyad, il, ilçe, mahalle, cadde, cinsiyet filtresi ve limit/offset destekli arama.", "GET /adsoyad?ad=&amp;soyad=&amp;il=&amp;ilce=&amp;mahalle=&amp;cadde=&amp;cinsiyet=&amp;limit=&amp;offset=", "https://wrox-api.onrender.com/adsoyad?ad=ahmet&soyad=aydoğdu&il=adana", [("adIn","Ad","ahmet"),("soyadIn","Soyad","aydoğdu"),("ilIn","İl","adana")], "test('/adsoyad?ad='+encodeURIComponent(adIn.value)+'&soyad='+encodeURIComponent(soyadIn.value)+'&il='+encodeURIComponent(ilIn.value))")
+    cards += card("🚗 Plaka Sorgu", "Plaka kodundan araç/kişi bilgisini getirir.", "GET /plaka/&lt;PLAKA&gt;", "https://wrox-api.onrender.com/plaka/34KG4978", [("plakaIn","Plaka","34KG4978")], "test('/plaka/'+plakaIn.value)")
+    cards += card("📱 GSM → TC Sorgu", "Telefon numarasından TC kimlik numarasını bulur.", "GET /gsmtc/&lt;GSM&gt;", "https://wrox-api.onrender.com/gsmtc/5327151653", [("gsmIn","GSM","5327151653")], "test('/gsmtc/'+gsmIn.value)")
+    cards += card("📞 TC → GSM Sorgu", "TC'den kayıtlı tüm GSM numaralarını getirir.", "GET /tcgsm/&lt;TC&gt;", "https://wrox-api.onrender.com/tcgsm/18445070762", [("tcgsmIn","TC","18445070762")], "test('/tcgsm/'+tcgsmIn.value)")
+    cards += card("📂 2015 Mernis (TC)", "Sadece 2015 Mernis kaydını döner.", "GET /2015mernis/tc/&lt;TC&gt;", "https://wrox-api.onrender.com/2015mernis/tc/18445070762", [("mIn","TC","18445070762")], "test('/2015mernis/tc/'+mIn.value)")
+    cards += card("🌐 TürkNet (TC)", "TürkNet abonelik kaydını döner.", "GET /turknet/tc/&lt;TC&gt;", "https://wrox-api.onrender.com/turknet/tc/10003416746", [("tnIn","TC","10003416746")], "test('/turknet/tc/'+tnIn.value)")
+    cards += card("📞 Telekom (Ad Soyad)", "Telekom kayıtlarında isimle arama.", "GET /telekom/adsoyad?ad=&amp;il=", "https://wrox-api.onrender.com/telekom/adsoyad?ad=cem", [("telIn","Ad","cem")], "test('/telekom/adsoyad?ad='+encodeURIComponent(telIn.value))")
+    cards += card("📍 IP Sorgu", "İsteği yapanın dış IP adresini döner.", "GET /ip", "https://wrox-api.onrender.com/ip", [], "test('/ip')")
+    cards += card("📊 İstatistik", "Veritabanındaki kayıt sayılarını döner.", "GET /stats", "https://wrox-api.onrender.com/stats", [], "test('/stats')")
+    cards += card("❤️ Sağlık Kontrolü", "API'nin çalışıp çalışmadığını kontrol eder.", "GET /health", "https://wrox-api.onrender.com/health", [], "test('/health')")
+
+    codes = f'''
+    <div class="code-card">
+      <div class="code-head"><h3>🐍 Python requests Örneği</h3><button class="copy-btn" onclick="copyCode(this)">Kopyala</button></div>
+<pre>import requests
+BASE = "https://wrox-api.onrender.com"
+
+print(requests.get(f"{{BASE}}/tc/18445070762").json())
+print(requests.get(f"{{BASE}}/adsoyad", params={{"ad":"ahmet","il":"adana"}}).json())
+print(requests.get(f"{{BASE}}/plaka/34KG4978").json())
+print(requests.get(f"{{BASE}}/gsmtc/5327151653").json())
+print(requests.get(f"{{BASE}}/tcgsm/18445070762").json())
+print(requests.get(f"{{BASE}}/stats").json())</pre>
+    </div>
+
+    <div class="code-card">
+      <div class="code-head"><h3>💻 cURL Örnekleri</h3><button class="copy-btn" onclick="copyCode(this)">Kopyala</button></div>
+<pre>curl "https://wrox-api.onrender.com/tc/18445070762"
+curl "https://wrox-api.onrender.com/adsoyad?ad=ahmet&il=adana"
+curl "https://wrox-api.onrender.com/plaka/34KG4978"
+curl "https://wrox-api.onrender.com/gsmtc/5327151653"
+curl "https://wrox-api.onrender.com/tcgsm/18445070762"
+curl "https://wrox-api.onrender.com/stats"</pre>
+    </div>
+
+    <div class="code-card">
+      <div class="code-head"><h3>⚡ JavaScript (fetch) Örneği</h3><button class="copy-btn" onclick="copyCode(this)">Kopyala</button></div>
+<pre>const BASE = "https://wrox-api.onrender.com";
+
+async function tcSorgu(tc) {{
+  const r = await fetch(`${{BASE}}/tc/${{tc}}`);
+  console.log(await r.json());
+}}
+
+async function plaka(plaka) {{
+  const r = await fetch(`${{BASE}}/plaka/${{plaka}}`);
+  console.log(await r.json());
+}}</pre>
+    </div>
+
+    <div class="code-card">
+      <div class="code-head"><h3>🌐 HTML Form Örneği</h3><button class="copy-btn" onclick="copyCode(this)">Kopyala</button></div>
+<pre>&lt;!DOCTYPE html&gt;
+&lt;html&gt;
+&lt;body&gt;
+  &lt;input id="tc" placeholder="TC"&gt;
+  &lt;button onclick="sorgula()"&gt;Sorgula&lt;/button&gt;
+  &lt;pre id="sonuc"&gt;&lt;/pre&gt;
+  &lt;script&gt;
+    async function sorgula() {{
+      const tc = document.getElementById("tc").value;
+      const res = await fetch("https://wrox-api.onrender.com/tc/" + tc);
+      document.getElementById("sonuc").textContent = JSON.stringify(await res.json(), null, 2);
+    }}
+  &lt;/script&gt;
+&lt;/body&gt;
+&lt;/html&gt;</pre>
+    </div>
+
+    <div class="code-card">
+      <div class="code-head"><h3>🤖 Telegram Bot Örneği</h3><button class="copy-btn" onclick="copyCode(this)">Kopyala</button></div>
+<pre>import requests
+from telegram import Update
+from telegram.ext import Application, CommandHandler, ContextTypes
+
+API = "https://wrox-api.onrender.com"
+TOKEN = "BOT_TOKEN_BURAYA"
+
+async def tc_sorgu(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    tc = update.message.text.strip()
+    r = requests.get(f"{{API}}/tc/{{tc}}", timeout=20).json()
+    if r.get("durum") == "ok":
+        s = r["sonuc"]
+        m = s.get("mernis")
+        text = f"TC: {{tc}} | Kaynak: {{r['kaynak']}}"
+        if m: text += f"\\n{{m['ad']}} {{m['soyad']}} - {{m['il']}}/{{m['ilce']}}"
+        await update.message.reply_text(text)
+    else:
+        await update.message.reply_text("Kayıt yok")
+
+app = Application.builder().token(TOKEN).build()
+app.add_handler(CommandHandler("tc", tc_sorgu))
+app.run_polling()</pre>
+    </div>
+
+    <div class="code-card">
+      <div class="code-head"><h3>📱 Flutter (Dart) Örneği</h3><button class="copy-btn" onclick="copyCode(this)">Kopyala</button></div>
+<pre>import 'dart:convert';
+import 'package:http/http.dart' as http;
+
+Future&lt;void&gt; tcSorgu(String tc) async {{
+  final url = Uri.parse('https://wrox-api.onrender.com/tc/$tc');
+  final res = await http.get(url);
+  print(jsonDecode(res.body));
+}}</pre>
+    </div>
+
+    <div class="code-card">
+      <div class="code-head"><h3>🐘 PHP Örneği</h3><button class="copy-btn" onclick="copyCode(this)">Kopyala</button></div>
+<pre>&lt;?php
+$tc = "18445070762";
+$res = file_get_contents("https://wrox-api.onrender.com/tc/$tc");
+echo $res;
+?&gt;</pre>
+    </div>
+
+    <div class="code-card">
+      <div class="code-head"><h3>🟢 Node.js Örneği</h3><button class="copy-btn" onclick="copyCode(this)">Kopyala</button></div>
+<pre>const fetch = require('node-fetch');
+const BASE = "https://wrox-api.onrender.com";
+
+(async () => {{
+  const r = await fetch(`${{BASE}}/tc/18445070762`);
+  console.log(await r.json());
+}})();</pre>
+    </div>
+
+    <div class="code-card">
+      <div class="code-head"><h3>🐹 Go Örneği</h3><button class="copy-btn" onclick="copyCode(this)">Kopyala</button></div>
+<pre>package main
+import (
+  "fmt"
+  "io"
+  "net/http"
+)
+func main() {{
+  res, _ := http.Get("https://wrox-api.onrender.com/tc/18445070762")
+  body, _ := io.ReadAll(res.Body)
+  fmt.Println(string(body))
+}}</pre>
+    </div>
+
+    <div class="code-card">
+      <div class="code-head"><h3>☕ Java Örneği</h3><button class="copy-btn" onclick="copyCode(this)">Kopyala</button></div>
+<pre>import java.net.http.*;
+import java.net.URI;
+
+public class Main {{
+  public static void main(String[] args) throws Exception {{
+    var client = HttpClient.newHttpClient();
+    var req = HttpRequest.newBuilder()
+      .uri(URI.create("https://wrox-api.onrender.com/tc/18445070762"))
+      .build();
+    var res = client.send(req, HttpResponse.BodyHandlers.ofString());
+    System.out.println(res.body());
+  }}
+}}</pre>
+    </div>
+    '''
+
     return f"""<!DOCTYPE html>
 <html lang="tr">
 <head>
@@ -347,7 +560,10 @@ body{{background:#000;color:#fff;line-height:1.6}}
 .card{{background:#0a0a0a;border:1px solid #1a1a1a;border-radius:14px;padding:20px;margin-bottom:16px}}
 .card h2{{font-size:15px;margin-bottom:6px;color:#fff}}
 .desc{{font-size:13px;color:#888;margin-bottom:12px}}
-.ep{{display:inline-block;background:#111;border:1px solid #222;color:#4ade80;font-family:monospace;font-size:12px;padding:5px 10px;border-radius:6px;margin-bottom:12px}}
+.url-box{{display:flex;gap:8px;align-items:center;margin-bottom:10px;flex-wrap:wrap}}
+.ep{{display:inline-block;background:#111;border:1px solid #222;color:#4ade80;font-family:monospace;font-size:12px;padding:6px 10px;border-radius:6px;word-break:break-all}}
+.full-url{{display:block;color:#60a5fa;font-family:monospace;font-size:11px;text-decoration:none;margin-top:4px;word-break:break-all}}
+.full-url:hover{{text-decoration:underline}}
 .test-box{{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}}
 .test-box input{{flex:1;min-width:160px;padding:10px 12px;border-radius:8px;border:1px solid #222;background:#000;color:#fff;font-size:13px;outline:none}}
 .test-box input:focus{{border-color:#444}}
@@ -355,271 +571,28 @@ body{{background:#000;color:#fff;line-height:1.6}}
 .test-box button:active{{transform:scale(.97)}}
 .res-box{{margin-top:10px;padding:12px;border-radius:8px;background:#000;border:1px solid #1a1a1a;font-family:monospace;font-size:11px;color:#aaa;white-space:pre-wrap;word-break:break-word;max-height:220px;overflow:auto;display:none}}
 .res-box.show{{display:block}}
-.tabs{{display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap}}
-.tab{{padding:6px 12px;border-radius:8px;border:1px solid #222;background:#111;color:#888;font-size:12px;cursor:pointer}}
-.tab.active{{background:#fff;color:#000;font-weight:700}}
-pre{{background:#000;border:1px solid #1a1a1a;border-radius:10px;padding:14px;font-family:monospace;font-size:11px;color:#bbb;overflow-x:auto;position:relative;white-space:pre-wrap;word-break:break-word}}
-.copy-btn{{position:absolute;top:8px;right:8px;background:#161616;border:1px solid #2a2a2a;color:#888;font-size:10px;padding:3px 8px;border-radius:5px;cursor:pointer}}
+.code-card{{background:#0a0a0a;border:1px solid #1a1a1a;border-radius:14px;padding:16px;margin-bottom:14px}}
+.code-head{{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}}
+.code-head h3{{font-size:14px;font-weight:700}}
+.copy-btn{{background:#161616;border:1px solid #2a2a2a;color:#aaa;font-size:11px;padding:5px 12px;border-radius:6px;cursor:pointer}}
 .copy-btn:active{{color:#fff}}
-details{{margin-top:16px;background:#0a0a0a;border:1px solid #1a1a1a;border-radius:12px;padding:16px}}
-summary{{cursor:pointer;font-weight:700;font-size:14px;color:#fff}}
-.code-section{{display:none}}
-.code-section.active{{display:block}}
+pre{{background:#000;border:1px solid #1a1a1a;border-radius:10px;padding:14px;font-family:monospace;font-size:11px;color:#bbb;overflow-x:auto;white-space:pre-wrap;word-break:break-word;max-height:300px}}
 </style>
 </head>
 <body>
 <div class="top"><h1>WROX API</h1><span>DOKÜMANTASYON & TEST</span></div>
 <div class="wrap">
-
   <div class="stats">
-    <div class="stat"><b>{stats.get("plaka",0):,}</b><small>Plaka</small></div>
-    <div class="stat"><b>{stats.get("tc",0):,}</b><small>TC Bilgi</small></div>
-    <div class="stat"><b>{stats.get("gsm_tc",0):,}</b><small>GSM → TC</small></div>
-    <div class="stat"><b>{stats.get("mernis",0):,}</b><small>2015 Mernis</small></div>
-    <div class="stat"><b>{stats.get("turknet",0):,}</b><small>TürkNet</small></div>
-    <div class="stat"><b>{stats.get("telekom",0):,}</b><small>Telekom</small></div>
+    {stat_card("Plaka", stats.get("plaka",0))}
+    {stat_card("TC Bilgi", stats.get("tc",0))}
+    {stat_card("GSM → TC", stats.get("gsm_tc",0))}
+    {stat_card("2015 Mernis", stats.get("mernis",0))}
+    {stat_card("TürkNet", stats.get("turknet",0))}
+    {stat_card("Telekom", stats.get("telekom",0))}
   </div>
-
-  <div class="card">
-    <h2>🔍 TC Sorgu (Birleşik)</h2>
-    <div class="desc">TC ile Mernis, TürkNet, TC Bilgi ve GSM bilgilerini tek seferde getirir.</div>
-    <div class="ep">GET /tc/&lt;TC&gt;</div>
-    <div class="test-box"><input id="tcIn" placeholder="TC" value="18445070762"><button onclick="test('/tc/'+tcIn.value)">Test Et</button></div>
-    <div class="res-box"></div>
-  </div>
-
-  <div class="card">
-    <h2>👤 Ad Soyad + İl / İlçe Sorgu</h2>
-    <div class="desc">Tüm kaynaklarda (2015mernis, tc, turknet) ad, soyad, il ve ilçe filtreli arama yapar.</div>
-    <div class="ep">GET /adsoyad?ad=&amp;soyad=&amp;il=&amp;ilce=</div>
-    <div class="test-box">
-      <input id="adIn" placeholder="Ad" value="ahmet">
-      <input id="soyadIn" placeholder="Soyad" value="aydoğdu">
-      <input id="ilIn" placeholder="İl" value="adana">
-      <button onclick="test('/adsoyad?ad='+encodeURIComponent(adIn.value)+'&soyad='+encodeURIComponent(soyadIn.value)+'&il='+encodeURIComponent(ilIn.value))">Test Et</button>
-    </div>
-    <div class="res-box"></div>
-  </div>
-
-  <div class="card">
-    <h2>🚗 Plaka Sorgu</h2>
-    <div class="desc">Plaka kodundan araç/kişi bilgisini getirir.</div>
-    <div class="ep">GET /plaka/&lt;PLAKA&gt;</div>
-    <div class="test-box"><input id="plakaIn" placeholder="Plaka" value="34KG4978"><button onclick="test('/plaka/'+plakaIn.value)">Test Et</button></div>
-    <div class="res-box"></div>
-  </div>
-
-  <div class="card">
-    <h2>📱 GSM → TC Sorgu</h2>
-    <div class="desc">Telefon numarasından TC kimlik numarasını bulur (tüm kaynaklar).</div>
-    <div class="ep">GET /gsmtc/&lt;GSM&gt;</div>
-    <div class="test-box"><input id="gsmIn" placeholder="GSM" value="5327151653"><button onclick="test('/gsmtc/'+gsmIn.value)">Test Et</button></div>
-    <div class="res-box"></div>
-  </div>
-
-  <div class="card">
-    <h2>📞 TC → GSM Sorgu</h2>
-    <div class="desc">TC'den kayıtlı tüm GSM numaralarını getirir (tüm kaynaklar).</div>
-    <div class="ep">GET /tcgsm/&lt;TC&gt;</div>
-    <div class="test-box"><input id="tcgsmIn" placeholder="TC" value="18445070762"><button onclick="test('/tcgsm/'+tcgsmIn.value)">Test Et</button></div>
-    <div class="res-box"></div>
-  </div>
-
-  <div class="card">
-    <h2>📂 2015 Mernis (TC)</h2>
-    <div class="desc">Sadece 2015 Mernis kaydını döner (anne, baba, doğum tarihi, cinsiyet, adres).</div>
-    <div class="ep">GET /2015mernis/tc/&lt;TC&gt;</div>
-    <div class="test-box"><input id="mIn" placeholder="TC" value="18445070762"><button onclick="test('/2015mernis/tc/'+mIn.value)">Test Et</button></div>
-    <div class="res-box"></div>
-  </div>
-
-  <div class="card">
-    <h2>🌐 TürkNet (TC)</h2>
-    <div class="desc">TürkNet abonelik kaydını döner (adres, tarife, koordinat, iletişim).</div>
-    <div class="ep">GET /turknet/tc/&lt;TC&gt;</div>
-    <div class="test-box"><input id="tnIn" placeholder="TC" value="10003416746"><button onclick="test('/turknet/tc/'+tnIn.value)">Test Et</button></div>
-    <div class="res-box"></div>
-  </div>
-
-  <div class="card">
-    <h2>📍 IP Sorgu</h2>
-    <div class="desc">İsteği yapanın dış IP adresini ve User-Agent bilgisini döner.</div>
-    <div class="ep">GET /ip</div>
-    <div class="test-box"><button onclick="test('/ip')">Test Et</button></div>
-    <div class="res-box"></div>
-  </div>
-
-  <div class="card">
-    <h2>📊 İstatistik</h2>
-    <div class="desc">Veritabanındaki kayıt sayılarını döner.</div>
-    <div class="ep">GET /stats</div>
-    <div class="test-box"><button onclick="test('/stats')">Test Et</button></div>
-    <div class="res-box"></div>
-  </div>
-
-  <details open>
-    <summary>💻 Örnek Kodlar (Python, cURL, JS, HTML, Bot)</summary>
-    <div class="tabs" style="margin-top:12px">
-      <button class="tab active" onclick="showTab('py', this)">Python</button>
-      <button class="tab" onclick="showTab('curl', this)">cURL</button>
-      <button class="tab" onclick="showTab('js', this)">JavaScript</button>
-      <button class="tab" onclick="showTab('html', this)">HTML Form</button>
-      <button class="tab" onclick="showTab('bot', this)">Telegram Bot</button>
-    </div>
-
-    <div id="py" class="code-section active">
-<pre><button class="copy-btn" onclick="copyCode(this)">Kopyala</button>import requests
-
-BASE = "https://wrox-api.onrender.com"
-
-# 1. TC Sorgu
-r = requests.get(f"{{BASE}}/tc/18445070762", timeout=20)
-print(r.json())
-
-# 2. Ad Soyad + İl + İlçe
-r = requests.get(f"{{BASE}}/adsoyad", params={{
-    "ad": "ahmet", "soyad": "aydoğdu", "il": "adana", "ilce": "aladağ"
-}}, timeout=20)
-print(r.json())
-
-# 3. Plaka
-r = requests.get(f"{{BASE}}/plaka/34KG4978", timeout=20)
-print(r.json())
-
-# 4. GSM -> TC
-r = requests.get(f"{{BASE}}/gsmtc/5327151653", timeout=20)
-print(r.json())
-
-# 5. TC -> GSM
-r = requests.get(f"{{BASE}}/tcgsm/18445070762", timeout=20)
-print(r.json())
-
-# 6. 2015 Mernis
-r = requests.get(f"{{BASE}}/2015mernis/tc/18445070762", timeout=20)
-print(r.json())
-
-# 7. TürkNet
-r = requests.get(f"{{BASE}}/turknet/tc/10003416746", timeout=20)
-print(r.json())</pre>
-    </div>
-
-    <div id="curl" class="code-section">
-<pre><button class="copy-btn" onclick="copyCode(this)">Kopyala</button># TC Sorgu
-curl "https://wrox-api.onrender.com/tc/18445070762"
-
-# Ad Soyad + İl
-curl "https://wrox-api.onrender.com/adsoyad?ad=ahmet&il=adana"
-
-# Plaka
-curl "https://wrox-api.onrender.com/plaka/34KG4978"
-
-# GSM -> TC
-curl "https://wrox-api.onrender.com/gsmtc/5327151653"
-
-# TC -> GSM
-curl "https://wrox-api.onrender.com/tcgsm/18445070762"
-
-# TürkNet
-curl "https://wrox-api.onrender.com/turknet/tc/10003416746"
-
-# İstatistik
-curl "https://wrox-api.onrender.com/stats"</pre>
-    </div>
-
-    <div id="js" class="code-section">
-<pre><button class="copy-btn" onclick="copyCode(this)">Kopyala</button>const BASE = "https://wrox-api.onrender.com";
-
-async function tcSorgu(tc) {{
-  const res = await fetch(`${{BASE}}/tc/${{tc}}`);
-  const data = await res.json();
-  console.log(data);
-}}
-
-async function adSoyad(ad, soyad = "", il = "", ilce = "") {{
-  const params = new URLSearchParams({{ ad, soyad, il, ilce }});
-  const res = await fetch(`${{BASE}}/adsoyad?${{params}}`);
-  console.log(await res.json());
-}}
-
-async function plaka(plaka) {{
-  const res = await fetch(`${{BASE}}/plaka/${{plaka}}`);
-  console.log(await res.json());
-}}
-
-async function gsmToTc(gsm) {{
-  const res = await fetch(`${{BASE}}/gsmtc/${{gsm}}`);
-  console.log(await res.json());
-}}
-
-async function tcToGsm(tc) {{
-  const res = await fetch(`${{BASE}}/tcgsm/${{tc}}`);
-  console.log(await res.json());
-}}
-
-tcSorgu("18445070762");</pre>
-    </div>
-
-    <div id="html" class="code-section">
-<pre><button class="copy-btn" onclick="copyCode(this)">Kopyala</button>&lt;!DOCTYPE html&gt;
-&lt;html&gt;
-&lt;body&gt;
-  &lt;input id="tc" placeholder="TC"&gt;
-  &lt;button onclick="sorgula()"&gt;Sorgula&lt;/button&gt;
-  &lt;pre id="sonuc"&gt;&lt;/pre&gt;
-
-  &lt;script&gt;
-    async function sorgula() {{
-      const tc = document.getElementById("tc").value;
-      const res = await fetch(`https://wrox-api.onrender.com/tc/${{tc}}`);
-      const data = await res.json();
-      document.getElementById("sonuc").textContent = JSON.stringify(data, null, 2);
-    }}
-  &lt;/script&gt;
-&lt;/body&gt;
-&lt;/html&gt;</pre>
-    </div>
-
-    <div id="bot" class="code-section">
-<pre><button class="copy-btn" onclick="copyCode(this)">Kopyala</button>import requests
-from telegram import Update
-from telegram.ext import Application, CommandHandler, ContextTypes
-
-API = "https://wrox-api.onrender.com"
-TOKEN = "BOT_TOKEN_BURAYA"
-
-async def tc_sorgu(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
-    tc = update.message.text.strip()
-    r = requests.get(f"{{API}}/tc/{{tc}}", timeout=20).json()
-    if r.get("durum") == "ok":
-        s = r["sonuc"]
-        m = s.get("mernis")
-        text = f"👤 TC: {{tc}}\\n📂 Kaynak: {{r['kaynak']}}"
-        if m:
-            text += f"\\nAd Soyad: {{m['ad']}} {{m['soyad']}}\\nİl: {{m['il']}} / {{m['ilce']}}"
-        await update.message.reply_text(text)
-    else:
-        await update.message.reply_text("❌ Kayıt yok")
-
-async def adsoyad_sorgu(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
-    args = ctx.args
-    if not args:
-        await update.message.reply_text("Kullanım: /adsoyad Ahmet Yılmaz Adana")
-        return
-    ad = args[0]
-    soyad = args[1] if len(args) > 1 else ""
-    il = args[2] if len(args) > 2 else ""
-    r = requests.get(f"{{API}}/adsoyad", params={{"ad": ad, "soyad": soyad, "il": il}}, timeout=20).json()
-    await update.message.reply_text(str(r)[:4000])
-
-app = Application.builder().token(TOKEN).build()
-app.add_handler(CommandHandler("tc", tc_sorgu))
-app.add_handler(CommandHandler("adsoyad", adsoyad_sorgu))
-app.run_polling()</pre>
-    </div>
-  </details>
-
+  {cards}
+  {codes}
 </div>
-
 <script>
 async function test(path) {{
   const box = event.target.closest(".card").querySelector(".res-box");
@@ -627,27 +600,18 @@ async function test(path) {{
   box.textContent = "⏳ Sorgulanıyor...";
   try {{
     const res = await fetch(path);
-    const data = await res.json();
-    box.textContent = JSON.stringify(data, null, 2);
+    box.textContent = JSON.stringify(await res.json(), null, 2);
   }} catch (e) {{
-    box.textContent = "❌ Hata: " + e.message;
+    box.textContent = "❌ " + e.message;
   }}
 }}
 
 function copyCode(btn) {{
-  const pre = btn.parentElement;
-  const text = pre.innerText.replace("Kopyala", "");
-  navigator.clipboard.writeText(text).then(() => {{
+  const pre = btn.closest(".code-card").querySelector("pre");
+  navigator.clipboard.writeText(pre.innerText).then(() => {{
     btn.textContent = "Kopyalandı ✓";
     setTimeout(() => btn.textContent = "Kopyala", 1500);
   }});
-}}
-
-function showTab(id, btn) {{
-  document.querySelectorAll(".code-section").forEach(el => el.classList.remove("active"));
-  document.getElementById(id).classList.add("active");
-  document.querySelectorAll(".tab").forEach(t => t.classList.remove("active"));
-  btn.classList.add("active");
 }}
 </script>
 </body>
