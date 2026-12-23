@@ -645,6 +645,7 @@ body{{background:#000;color:#fff;line-height:1.6}}
 .test-box button{{padding:10px 16px;border-radius:8px;border:none;background:#fff;color:#000;font-weight:700;font-size:13px;cursor:pointer}}
 .res-box{{margin-top:10px;padding:12px;border-radius:8px;background:#000;border:1px solid #1a1a1a;font-family:monospace;font-size:11px;color:#aaa;white-space:pre-wrap;word-break:break-word;max-height:220px;overflow:auto;display:none}}
 .res-box.show{{display:block}}
+pre{{background:#000;border:1px solid #1a1a1a;border-radius:10px;padding:14px;font-family:monospace;font-size:11px;color:#bbb;overflow-x:auto;white-space:pre-wrap;margin-bottom:14px}}
 </style></head><body>
 <div class="top"><h1>WROX API</h1><span>DOKÜMANTASYON</span></div>
 <div class="wrap">
@@ -657,6 +658,62 @@ body{{background:#000;color:#fff;line-height:1.6}}
 <div class="stat"><b>{stats.get("telekom",0):,}</b><small>Telekom</small></div>
 </div>
 {card_html}
+<pre>🐍 Python requests Örneği:
+import requests
+BASE = "https://wrox-api.onrender.com"
+
+print(requests.get(f"{{BASE}}/tc/18445070762").json())
+print(requests.get(f"{{BASE}}/adsoyad", params={{"ad":"ahmet","il":"adana"}}).json())
+print(requests.get(f"{{BASE}}/plaka/34KG4978").json())
+print(requests.get(f"{{BASE}}/osint/ip/8.8.8.8").json())</pre>
+
+<pre>💻 cURL Örnekleri:
+curl "https://wrox-api.onrender.com/tc/18445070762"
+curl "https://wrox-api.onrender.com/adsoyad?ad=ahmet&il=adana"
+curl "https://wrox-api.onrender.com/plaka/34KG4978"
+curl "https://wrox-api.onrender.com/osint/ip/8.8.8.8"</pre>
+
+<pre>⚡ JavaScript (fetch) Örneği:
+const BASE = "https://wrox-api.onrender.com";
+const r = await fetch(`${{BASE}}/tc/18445070762`);
+console.log(await r.json());</pre>
+
+<pre>🌐 HTML Form Örneği:
+&lt;!DOCTYPE html&gt;
+&lt;html&gt;
+&lt;body&gt;
+  &lt;input id="tc" placeholder="TC"&gt;
+  &lt;button onclick="sorgula()"&gt;Sorgula&lt;/button&gt;
+  &lt;pre id="sonuc"&gt;&lt;/pre&gt;
+  &lt;script&gt;
+    async function sorgula() {{
+      const tc = document.getElementById("tc").value;
+      const res = await fetch("https://wrox-api.onrender.com/tc/" + tc);
+      document.getElementById("sonuc").textContent = JSON.stringify(await res.json(), null, 2);
+    }}
+  &lt;/script&gt;
+&lt;/body&gt;
+&lt;/html&gt;</pre>
+
+<pre>🤖 Telegram Bot Örneği:
+import requests
+from telegram import Update
+from telegram.ext import Application, CommandHandler, ContextTypes
+
+API = "https://wrox-api.onrender.com"
+TOKEN = "BOT_TOKEN_BURAYA"
+
+async def tc_sorgu(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    tc = update.message.text.strip()
+    r = requests.get(f"{{API}}/tc/{{tc}}", timeout=20).json()
+    if r.get("durum") == "ok":
+        await update.message.reply_text(str(r)[:4000])
+    else:
+        await update.message.reply_text("Kayıt yok")
+
+app = Application.builder().token(TOKEN).build()
+app.add_handler(CommandHandler("tc", tc_sorgu))
+app.run_polling()</pre>
 </div>
 <script>
 async function test(path) {{
@@ -955,14 +1012,13 @@ def run_bot():
     )
     application.add_handler(conv)
     print("[BOT] Polling başlıyor...")
-    application.run_polling(drop_pending_updates=True)
+    application.run_polling(drop_pending_updates=True, close_loop=False)
 
 def keep_alive():
     time.sleep(15)
     while True:
         try:
-            if API_URL:
-                requests.get(API_URL.rstrip("/"), timeout=15)
+            if API_URL: requests.get(API_URL.rstrip("/"), timeout=15)
         except: pass
         time.sleep(300)
 
