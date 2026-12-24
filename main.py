@@ -1,5 +1,5 @@
 # ============================================================
-# WROX API — Tüm Veri + OSINT + Sicil + Docs + Keep-Alive
+# WROX API — Tüm Veri + OSINT + Sicil + Eğlence + Rapor + Docs
 # ============================================================
 import os
 import re
@@ -7,18 +7,23 @@ import io
 import ssl
 import json
 import time
+import math
 import socket
 import sqlite3
 import hashlib
 import logging
 import zipfile
 import threading
-from datetime import datetime
-from flask import Flask, jsonify, request
+from datetime import datetime, timedelta
+from flask import Flask, jsonify, request, send_file
 import requests
-import ijson
 from PIL import Image
 from PIL.ExifTags import TAGS, GPSTAGS
+from reportlab.lib.pagesizes import A4
+from reportlab.lib import colors
+from reportlab.lib.styles import getSampleStyleSheet
+from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
+from reportlab.lib.units import cm
 
 logging.basicConfig(level=logging.INFO)
 app = Flask(__name__)
@@ -34,6 +39,10 @@ SICIL_ZIP = "sicil.zip"
 TELEGRAM_USERNAME = "exercan"
 API_URL = os.environ.get("RENDER_EXTERNAL_URL") or os.environ.get("WEB_URL", "https://wrox-api.onrender.com")
 
+# ---------- İSTATİSTİK SAYAÇLARI ----------
+REQ_COUNTER = {}
+REQ_LOGS = []
+
 def read_file_smart(path):
     with open(path, "rb") as f:
         raw = f.read()
@@ -47,7 +56,6 @@ def read_file_smart(path):
 def init_db():
     conn = sqlite3.connect(DB_PATH)
     c = conn.cursor()
-
     c.execute("CREATE TABLE IF NOT EXISTS plaka (plaka TEXT PRIMARY KEY, isim TEXT)")
     c.execute("CREATE TABLE IF NOT EXISTS tc (tc TEXT PRIMARY KEY, adsoyad TEXT, adres TEXT)")
     c.execute("CREATE TABLE IF NOT EXISTS gsm_tc (gsm TEXT PRIMARY KEY, tc TEXT)")
@@ -224,7 +232,7 @@ def init_db():
             c.executemany("INSERT OR IGNORE INTO turknet VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", tn_rows)
         conn.commit()
 
-    # 6. SİCİL (ZIP) — ijson ile STREAMING
+    # 6. SİCİL — RAM DOSTU
     if os.path.exists(SICIL_ZIP) and c.execute("SELECT count(*) FROM sicil").fetchone()[0] == 0:
         try:
             with zipfile.ZipFile(SICIL_ZIP) as z:
@@ -232,58 +240,59 @@ def init_db():
                     if not name.lower().endswith(".txt"):
                         continue
                     with z.open(name) as f:
-                        items = ijson.items(f, "Veri.item")
-                        rows = []
+                        buffer = ""
                         sayi = 0
-                        for k in items:
-                            rows.append((
-                                k.get("ESKI_DOSYA_ID"),
-                                k.get("BARO_ID"),
-                                k.get("KURUM_ID"),
-                                k.get("KURUM_TURU_ADI", ""),
-                                k.get("KURUM_ADI", ""),
-                                k.get("ATAMA_NO", ""),
-                                k.get("GOREV_TARIHI", ""),
-                                k.get("DURUSMA_GOREV_ZAMANI", ""),
-                                k.get("DOSYA_NO", ""),
-                                k.get("KISI_ADI", ""),
-                                k.get("KISI_SOYAD", ""),
-                                k.get("KISI_SUC_ADI", ""),
-                                k.get("KISI_TIP_ADI", ""),
-                                k.get("AVUKAT_ID"),
-                                k.get("AVUKAT_ADI", ""),
-                                k.get("AVUKAT_SOYADI", ""),
-                                str(k.get("AVUKAT_TC_KIMLIK_NO", "")),
-                                k.get("AVUKAT_SICIL_NO", ""),
-                                k.get("ODEME_DURUM_ADI", ""),
-                                k.get("DOSYA_DURUM_ADI", ""),
-                                k.get("KURUM_ADI", "")
-                            ))
-                            sayi += 1
-                            if len(rows) >= 500:
-                                c.executemany("""INSERT INTO sicil (
+                        for line in f:
+                            buffer += line.decode("utf-8", errors="ignore")
+                            while True:
+                                start = buffer.find("{")
+                                if start == -1:
+                                    break
+                                depth = 0
+                                end = -1
+                                for i in range(start, len(buffer)):
+                                    if buffer[i] == "{":
+                                        depth += 1
+                                    elif buffer[i] == "}":
+                                        depth -= 1
+                                        if depth == 0:
+                                            end = i
+                                            break
+                                if end == -1:
+                                    break
+                                obj_str = buffer[start:end+1]
+                                buffer = buffer[end+1:]
+                                try:
+                                    k = json.loads(obj_str)
+                                except Exception:
+                                    continue
+                                if "KISI_ADI" not in k and "KISI_SUC_ADI" not in k:
+                                    continue
+                                c.execute("""INSERT INTO sicil (
                                     eski_dosya_id, baro_id, kurum_id, kurum_turu, kurum_adi, atama_no,
                                     gorev_tarihi, durusma_zamani, dosya_no, kisi_adi, kisi_soyad,
                                     kisi_suc_adi, kisi_tip_adi, avukat_id, avukat_adi, avukat_soyadi,
                                     avukat_tc, avukat_sicil_no, odeme_durum_adi, dosya_durum_adi, basari_durumu
-                                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""", rows)
-                                rows = []
-                        if rows:
-                            c.executemany("""INSERT INTO sicil (
-                                eski_dosya_id, baro_id, kurum_id, kurum_turu, kurum_adi, atama_no,
-                                gorev_tarihi, durusma_zamani, dosya_no, kisi_adi, kisi_soyad,
-                                kisi_suc_adi, kisi_tip_adi, avukat_id, avukat_adi, avukat_soyadi,
-                                avukat_tc, avukat_sicil_no, odeme_durum_adi, dosya_durum_adi, basari_durumu
-                            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""", rows)
+                                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""", (
+                                    k.get("ESKI_DOSYA_ID"), k.get("BARO_ID"), k.get("KURUM_ID"),
+                                    k.get("KURUM_TURU_ADI", ""), k.get("KURUM_ADI", ""), k.get("ATAMA_NO", ""),
+                                    k.get("GOREV_TARIHI", ""), k.get("DURUSMA_GOREV_ZAMANI", ""), k.get("DOSYA_NO", ""),
+                                    k.get("KISI_ADI", ""), k.get("KISI_SOYAD", ""), k.get("KISI_SUC_ADI", ""), k.get("KISI_TIP_ADI", ""),
+                                    k.get("AVUKAT_ID"), k.get("AVUKAT_ADI", ""), k.get("AVUKAT_SOYADI", ""),
+                                    str(k.get("AVUKAT_TC_KIMLIK_NO", "")), k.get("AVUKAT_SICIL_NO", ""),
+                                    k.get("ODEME_DURUM_ADI", ""), k.get("DOSYA_DURUM_ADI", ""), k.get("KURUM_ADI", "")
+                                ))
+                                sayi += 1
+                                if sayi % 1000 == 0:
+                                    conn.commit()
                         conn.commit()
-                        print(f"[API] Sicil yüklendi: {sayi}")
+                        print(f"[API] Sicil: {sayi}")
         except Exception as e:
             print(f"[API] Sicil yüklenemedi: {e}")
 
     conn.close()
 
-if not os.path.exists(DB_PATH):
-    init_db()
+init_db()
 
 def query_db(sql, params=()):
     conn = sqlite3.connect(DB_PATH)
@@ -348,6 +357,17 @@ def iban_valid(iban):
         return int(n) % 97 == 1
     except Exception:
         return False
+
+# ---------- REQUEST SAYAÇ ----------
+@app.before_request
+def _before():
+    try:
+        REQ_COUNTER[request.path] = REQ_COUNTER.get(request.path, 0) + 1
+        REQ_LOGS.append({"ts": datetime.now().isoformat(), "path": request.path, "ip": request.remote_addr})
+        if len(REQ_LOGS) > 200:
+            REQ_LOGS.pop(0)
+    except Exception:
+        pass
 
 # ---------- OSINT ----------
 def ip_info(ip):
@@ -623,7 +643,7 @@ def abuse_check(ip):
         return {"hata": str(e)}
 
 # ============================================================
-# API ROUTELARI
+# VERİ SORGULARI
 # ============================================================
 @app.route("/plaka/<plaka>")
 def ep_plaka(plaka):
@@ -768,6 +788,9 @@ def ep_il_ilce(il):
             ilceler.add(r["ilce"])
     return jsonify({"il": il, "ilce_sayisi": len(ilceler), "ilceler": sorted(list(ilceler))})
 
+# ============================================================
+# SİCİL
+# ============================================================
 @app.route("/sicil/adsoyad")
 def ep_sicil_ad():
     ad = request.args.get("ad", "").strip().upper()
@@ -788,6 +811,255 @@ def ep_sicil_tc(tc):
     res = query_db("SELECT * FROM sicil WHERE avukat_tc=? LIMIT 50", (tc,))
     return jsonify({"durum": "ok", "toplam": len(res), "sonuc": res}) if res else (jsonify({"hata": "Kayıt yok"}), 404)
 
+# ============================================================
+# SEVGİ, AYAK, TOPLU
+# ============================================================
+@app.route("/sevgi/<isim1>/<isim2>")
+def ep_sevgi(isim1, isim2):
+    isim1 = isim1.strip().title()
+    isim2 = isim2.strip().title()
+    if not isim1 or not isim2:
+        return jsonify({"hata": "İki isim gerekli"}), 400
+    s = "|".join(sorted([isim1.lower(), isim2.lower()]))
+    h = int(hashlib.md5(s.encode()).hexdigest(), 16)
+    oran = h % 101
+    if oran >= 90: yorum = "Ruh ikizleri! 💞"
+    elif oran >= 75: yorum = "Çok uyumlular 💖"
+    elif oran >= 60: yorum = "Seviyorlar 😍"
+    elif oran >= 45: yorum = "İdare eder 💛"
+    elif oran >= 30: yorum = "Biraz zor 🧡"
+    elif oran >= 15: yorum = "Pek uyumlu değil 😕"
+    else: yorum = "Hiç uyumlu değiller 💔"
+    return jsonify({"durum": "ok", "sonuc": {"isim1": isim1, "isim2": isim2, "sevgi_yuzdesi": oran, "yorum": yorum}})
+
+@app.route("/sevgi/<isim>")
+def ep_sevgi_tek(isim):
+    isim = isim.strip().title()
+    h = int(hashlib.md5(isim.lower().encode()).hexdigest(), 16)
+    return jsonify({"durum": "ok", "sonuc": {"isim": isim, "sevgi_puani": h % 101}})
+
+@app.route("/ayak/<tc>")
+def ep_ayak(tc):
+    tc = re.sub(r"\D", "", tc)
+    if len(tc) != 11:
+        return jsonify({"hata": "TC 11 haneli olmalı"}), 400
+    m = query_db("SELECT dogum_tarihi, cinsiyet FROM mernis WHERE tc=?", (tc,))
+    yas, cinsiyet = None, "?"
+    if m:
+        dt = m[0].get("dogum_tarihi", "")
+        cinsiyet = m[0].get("cinsiyet", "?")
+        try:
+            yas = datetime.now().year - int(dt[:4])
+        except Exception:
+            pass
+    if yas is None:
+        yas = 25
+    if yas < 5: numara = 20
+    elif yas < 10: numara = 28
+    elif yas < 15: numara = 35
+    elif yas < 20: numara = 40
+    elif yas < 30: numara = 42
+    elif yas < 40: numara = 43
+    elif yas < 50: numara = 43
+    elif yas < 60: numara = 42
+    else: numara = 41
+    if cinsiyet == "K":
+        numara -= 3
+    return jsonify({"durum": "ok", "sonuc": {"tc": tc, "yas": yas, "cinsiyet": cinsiyet, "ayak_numarasi": numara}})
+
+@app.route("/toplu")
+def ep_toplu():
+    ad = request.args.get("ad", "").strip().upper()
+    soyad = request.args.get("soyad", "").strip().upper()
+    il = request.args.get("il", "").strip().upper()
+    ilce = request.args.get("ilce", "").strip().upper()
+    if not ad and not soyad:
+        return jsonify({"hata": "ad veya soyad gerekli"}), 400
+    sonuc = {}
+    q = "SELECT * FROM mernis WHERE 1=1"; p = []
+    if ad: q += " AND UPPER(ad) LIKE ?"; p.append(f"%{ad}%")
+    if soyad: q += " AND UPPER(soyad) LIKE ?"; p.append(f"%{soyad}%")
+    if il: q += " AND UPPER(il) LIKE ?"; p.append(f"%{il}%")
+    if ilce: q += " AND UPPER(ilce) LIKE ?"; p.append(f"%{ilce}%")
+    sonuc["2015mernis"] = query_db(q + " LIMIT 20", p)
+    ptc = [f"%{ad or soyad}%"]; qt = "SELECT * FROM tc WHERE UPPER(adsoyad) LIKE ?"
+    if soyad: qt += " AND UPPER(adsoyad) LIKE ?"; ptc.append(f"%{soyad}%")
+    if il: qt += " AND UPPER(adres) LIKE ?"; ptc.append(f"%{il}%")
+    sonuc["tc"] = query_db(qt + " LIMIT 20", ptc)
+    ptn = [f"%{ad or soyad}%"]; qn = "SELECT * FROM turknet WHERE UPPER(ad) LIKE ?"
+    if soyad: qn += " AND UPPER(soyad) LIKE ?"; ptn.append(f"%{soyad}%")
+    if il: qn += " AND UPPER(il) LIKE ?"; ptn.append(f"%{il}%")
+    sonuc["turknet"] = query_db(qn + " LIMIT 20", ptn)
+    ps = [f"%{ad or soyad}%"]; qs = "SELECT * FROM sicil WHERE UPPER(kisi_adi) LIKE ?"
+    if soyad: qs += " AND UPPER(kisi_soyad) LIKE ?"; ps.append(f"%{soyad}%")
+    sonuc["sicil"] = query_db(qs + " LIMIT 20", ps)
+    toplam = sum(len(v) for v in sonuc.values())
+    if toplam:
+        return jsonify({"durum": "ok", "toplam": toplam, "sonuc": sonuc})
+    return jsonify({"hata": "Kayıt yok"}), 404
+
+# ============================================================
+# RAPOR & KARNE
+# ============================================================
+def _pdf_header(story, styles, title):
+    story.append(Paragraph(f"<b>{title}</b>", styles["Title"]))
+    story.append(Spacer(1, 0.4 * cm))
+
+def _pdf_section(story, styles, baslik, rows):
+    story.append(Paragraph(f"<b>{baslik}</b>", styles["Heading2"]))
+    if not rows:
+        story.append(Paragraph("Kayıt yok.", styles["Normal"]))
+    else:
+        data = [[str(k), str(v)] for k, v in rows]
+        t = Table(data, colWidths=[5 * cm, 12 * cm])
+        t.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1a1a1a")),
+            ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+            ("GRID", (0, 0), (-1, -1), 0.3, colors.grey),
+            ("FONTSIZE", (0, 0), (-1, -1), 9),
+            ("VALIGN", (0, 0), (-1, -1), "TOP"),
+            ("BACKGROUND", (0, 0), (0, -1), colors.HexColor("#f0f0f0")),
+        ]))
+        story.append(t)
+    story.append(Spacer(1, 0.4 * cm))
+
+@app.route("/rapor/<tc>")
+def ep_rapor(tc):
+    tc = re.sub(r"\D", "", tc)
+    m = query_db("SELECT * FROM mernis WHERE tc=?", (tc,))
+    t = query_db("SELECT * FROM tc WHERE tc=?", (tc,))
+    tn = query_db("SELECT * FROM turknet WHERE tc=?", (tc,))
+    if not (m or t or tn):
+        return jsonify({"hata": "Kayıt yok"}), 404
+    sic = []
+    if m:
+        sic = query_db("SELECT * FROM sicil WHERE UPPER(kisi_adi)=? AND UPPER(kisi_soyad)=? LIMIT 20",
+                       (m[0]["ad"].upper(), m[0]["soyad"].upper()))
+    buf = io.BytesIO()
+    doc = SimpleDocTemplate(buf, pagesize=A4, rightMargin=1.5 * cm, leftMargin=1.5 * cm)
+    styles = getSampleStyleSheet()
+    story = []
+    _pdf_header(story, styles, f"WROX RAPOR — TC: {tc}")
+    if m:
+        mm = m[0]
+        _pdf_section(story, styles, "2015 Mernis", [
+            ("Ad Soyad", f"{mm.get('ad','')} {mm.get('soyad','')}"),
+            ("Anne / Baba", f"{mm.get('anne','')} / {mm.get('baba','')}"),
+            ("Doğum Yeri", mm.get("dogum_yeri", "")),
+            ("Doğum Tarihi", mm.get("dogum_tarihi", "")),
+            ("Cinsiyet", mm.get("cinsiyet", "")),
+            ("İl / İlçe", f"{mm.get('il','')} / {mm.get('ilce','')}"),
+            ("Mahalle / Cadde", f"{mm.get('mahalle','')} / {mm.get('cadde','')}"),
+            ("Kapı / Daire", f"{mm.get('kapi','')} / {mm.get('daire','')}"),
+        ])
+    if t:
+        tt = t[0]
+        _pdf_section(story, styles, "TC Bilgi", [
+            ("Ad Soyad", tt.get("adsoyad", "")),
+            ("Adres", tt.get("adres", "")),
+            ("GSM", ", ".join(find_gsms_by_tc(tc))),
+        ])
+    if tn:
+        nn = tn[0]
+        _pdf_section(story, styles, "TürkNet", [
+            ("Ad Soyad", f"{nn.get('ad','')} {nn.get('soyad','')}"),
+            ("İl / İlçe", f"{nn.get('il','')} / {nn.get('ilce','')}"),
+            ("Mahalle / Cadde", f"{nn.get('mahalle','')} / {nn.get('cadde','')}"),
+            ("GSM", nn.get("gsm", "")),
+            ("E-posta", nn.get("email", "")),
+            ("Tarife", nn.get("tarife", "")),
+            ("Hizmet No", nn.get("hizmet_no", "")),
+        ])
+    if sic:
+        rows = [("Dosya", f"{s.get('dosya_no','')} | Suç: {s.get('kisi_suc_adi','')} | Kurum: {s.get('kurum_adi','')}") for s in sic]
+        _pdf_section(story, styles, "Sicil Kayıtları", rows)
+    doc.build(story)
+    buf.seek(0)
+    return send_file(buf, mimetype="application/pdf", download_name=f"wrox_rapor_{tc}.pdf", as_attachment=True)
+
+@app.route("/rapor/adsoyad")
+def ep_rapor_adsoyad():
+    ad = request.args.get("ad", "").strip().upper()
+    soyad = request.args.get("soyad", "").strip().upper()
+    if not ad and not soyad:
+        return jsonify({"hata": "ad veya soyad gerekli"}), 400
+    sql = "SELECT * FROM mernis WHERE 1=1"; p = []
+    if ad: sql += " AND UPPER(ad) LIKE ?"; p.append(f"%{ad}%")
+    if soyad: sql += " AND UPPER(soyad) LIKE ?"; p.append(f"%{soyad}%")
+    res = query_db(sql + " LIMIT 20", p)
+    if not res:
+        return jsonify({"hata": "Kayıt yok"}), 404
+    buf = io.BytesIO()
+    doc = SimpleDocTemplate(buf, pagesize=A4, rightMargin=1.5 * cm, leftMargin=1.5 * cm)
+    styles = getSampleStyleSheet()
+    story = []
+    _pdf_header(story, styles, f"WROX RAPOR — {ad} {soyad}".strip())
+    for r in res:
+        _pdf_section(story, styles, f"Kayıt — TC {r.get('tc','')}", [
+            ("TC", r.get("tc", "")),
+            ("Ad Soyad", f"{r.get('ad','')} {r.get('soyad','')}"),
+            ("Anne / Baba", f"{r.get('anne','')} / {r.get('baba','')}"),
+            ("Doğum Yeri", r.get("dogum_yeri", "")),
+            ("Doğum Tarihi", r.get("dogum_tarihi", "")),
+            ("Cinsiyet", r.get("cinsiyet", "")),
+            ("İl / İlçe", f"{r.get('il','')} / {r.get('ilce','')}"),
+            ("Mahalle / Cadde", f"{r.get('mahalle','')} / {r.get('cadde','')}"),
+        ])
+    doc.build(story)
+    buf.seek(0)
+    return send_file(buf, mimetype="application/pdf", download_name=f"wrox_rapor_{ad}_{soyad}.pdf", as_attachment=True)
+
+@app.route("/karne/<tc>")
+def ep_karne(tc):
+    tc = re.sub(r"\D", "", tc)
+    m = query_db("SELECT * FROM mernis WHERE tc=?", (tc,))
+    if not m:
+        return jsonify({"hata": "Mernis kaydı yok"}), 404
+    mm = m[0]
+    ad = (mm.get("ad") or "").strip().title()
+    soyad = (mm.get("soyad") or "").strip().title()
+    dt = mm.get("dogum_tarihi") or ""
+    yas = None
+    try:
+        yas = datetime.now().year - int(dt[:4])
+    except Exception:
+        pass
+    cinsiyet = mm.get("cinsiyet") or "?"
+    il = (mm.get("il") or "").title()
+    ilce = (mm.get("ilce") or "").title()
+    h = int(hashlib.md5(tc.encode()).hexdigest(), 16)
+    puanlar = {
+        "zeka": 60 + (h % 41),
+        "liderlik": 50 + ((h >> 4) % 51),
+        "empati": 55 + ((h >> 8) % 46),
+        "şans": 40 + ((h >> 12) % 61),
+        "karizma": 50 + ((h >> 16) % 51),
+        "sabır": 45 + ((h >> 20) % 56),
+    }
+    guclu = max(puanlar, key=puanlar.get)
+    zayif = min(puanlar, key=puanlar.get)
+    burc = ""
+    try:
+        gun, ay = int(dt[8:10]), int(dt[5:7])
+        burclar = [(1, 20, "Oğlak"), (2, 19, "Kova"), (3, 20, "Balık"), (4, 20, "Koç"), (5, 21, "Boğa"), (6, 21, "İkizler"),
+                   (7, 22, "Yengeç"), (8, 22, "Aslan"), (9, 22, "Başak"), (10, 22, "Terazi"), (11, 21, "Akrep"), (12, 21, "Yay")]
+        burc = "Oğlak"
+        for a, g, b in burclar:
+            if ay == a:
+                burc = b if gun <= g else burclar[a % 12][2]
+                break
+    except Exception:
+        pass
+    return jsonify({"durum": "ok", "sonuc": {
+        "ad_soyad": f"{ad} {soyad}", "yas": yas, "cinsiyet": cinsiyet,
+        "il_ilce": f"{il} / {ilce}", "burc": burc, "puanlar": puanlar,
+        "guclu_yon": guclu, "zayif_yon": zayif,
+        "karakter": "Sakin ve analitik." if puanlar["zeka"] > 80 else "Enerjik ve sosyal." if puanlar["liderlik"] > 75 else "Duygusal ve empatik."
+    }})
+
+# ============================================================
+# OSINT ROUTE'LARI
+# ============================================================
 @app.route("/osint/ip/<ip>")
 def ep_o_ip(ip):
     return jsonify({"durum": "ok", "sonuc": ip_info(ip)})
@@ -895,18 +1167,182 @@ def ep_o_ipb():
     return jsonify({"durum": "ok", "toplam": len(ipler[:50]),
                     "sonuc": {ip: ip_info(ip) for ip in ipler[:50]}})
 
+# ============================================================
+# EKSTRA ARAÇLAR
+# ============================================================
+@app.route("/istatistik/il")
+def ep_ist_il():
+    rows = query_db("SELECT UPPER(il) AS il, COUNT(*) AS n FROM mernis WHERE il!='' GROUP BY UPPER(il) ORDER BY n DESC LIMIT 50")
+    return jsonify({"durum": "ok", "toplam": len(rows), "sonuc": rows})
+
+@app.route("/istatistik/cinsiyet")
+def ep_ist_cins():
+    rows = query_db("SELECT cinsiyet, COUNT(*) AS n FROM mernis GROUP BY cinsiyet")
+    return jsonify({"durum": "ok", "sonuc": rows})
+
+@app.route("/istatistik/operator")
+def ep_ist_op():
+    return jsonify({"durum": "ok", "not": "GSM operatör dağılımı için şimdilik örnek"})
+
+@app.route("/metin/karakter-say")
+def ep_m_karakter():
+    m = request.args.get("metin", "")
+    return jsonify({"karakter": len(m), "kelime": len(m.split()), "satir": m.count("\n") + 1 if m else 0})
+
+@app.route("/metin/ters")
+def ep_m_ters():
+    m = request.args.get("metin", "")
+    return jsonify({"ters": m[::-1]})
+
+@app.route("/metin/slug")
+def ep_m_slug():
+    m = request.args.get("metin", "").lower()
+    m = re.sub(r"[^a-z0-9\s-]", "", m)
+    m = re.sub(r"\s+", "-", m)
+    return jsonify({"slug": m})
+
+@app.route("/matematik")
+def ep_mat():
+    ifade = request.args.get("ifade", "").strip()
+    if not re.match(r"^[\d\s\+\-\*/\(\)\.]+$", ifade):
+        return jsonify({"hata": "Sadece sayı ve + - * / ( )"}), 400
+    try:
+        return jsonify({"ifade": ifade, "sonuc": eval(ifade)})
+    except Exception as e:
+        return jsonify({"hata": str(e)}), 400
+
+@app.route("/b64/enc")
+def ep_b64_enc():
+    import base64
+    m = request.args.get("metin", "")
+    return jsonify({"b64": base64.b64encode(m.encode()).decode()})
+
+@app.route("/b64/dec")
+def ep_b64_dec():
+    import base64
+    m = request.args.get("metin", "")
+    try:
+        return jsonify({"metin": base64.b64decode(m).decode("utf-8", "ignore")})
+    except Exception as e:
+        return jsonify({"hata": str(e)}), 400
+
+@app.route("/hash")
+def ep_hash():
+    m = request.args.get("metin", "")
+    algo = request.args.get("algo", "sha256").lower()
+    h = hashlib.new(algo, m.encode()).hexdigest() if algo in ("md5", "sha1", "sha256", "sha512") else hashlib.sha256(m.encode()).hexdigest()
+    return jsonify({"metin": m, "algo": algo, "hash": h})
+
+@app.route("/sifre-uret")
+def ep_sifre():
+    import random, string
+    uzunluk = min(int(request.args.get("uzunluk", 16)), 64)
+    chars = string.ascii_letters + string.digits + "!@#$%^&*"
+    return jsonify({"sifre": "".join(random.choice(chars) for _ in range(uzunluk))})
+
+@app.route("/rastgele")
+def ep_rastgele():
+    import random
+    a = int(request.args.get("min", 1))
+    b = int(request.args.get("max", 100))
+    return jsonify({"sayi": random.randint(a, b)})
+
+@app.route("/yazitura")
+def ep_yt():
+    import random
+    return jsonify({"sonuc": random.choice(["Yazı", "Tura"])})
+
+@app.route("/zar")
+def ep_zar():
+    import random
+    return jsonify({"zar": random.randint(1, 6)})
+
+@app.route("/espri")
+def ep_espri():
+    import random
+    espriler = [
+        "İnsanlar ikiye ayrılır: kod yazanlar ve kod yazdıranlar.",
+        "Bugün hava çok güzel, tam kod yazmalık.",
+        "Bir programcının en sevdiği içecek: kahve.",
+        "Neden programcılar karanlığı sever? Çünkü ışık hata verir.",
+    ]
+    return jsonify({"espri": random.choice(espriler)})
+
+@app.route("/saat/<sehir>")
+def ep_saat(sehir):
+    tz_map = {"istanbul": 3, "ankara": 3, "izmir": 3, "london": 0, "berlin": 1, "newyork": -5}
+    ofset = tz_map.get(sehir.lower(), 3)
+    return jsonify({"sehir": sehir, "saat": (datetime.utcnow() + timedelta(hours=ofset)).strftime("%H:%M:%S")})
+
+@app.route("/hava/<sehir>")
+def ep_hava(sehir):
+    try:
+        r = requests.get(f"https://wttr.in/{sehir}?format=j1", timeout=10)
+        j = r.json()
+        c = j["current_condition"][0]
+        return jsonify({"sehir": sehir, "sicaklik": c.get("temp_C"), "nem": c.get("humidity"), "durum": c["weatherDesc"][0]["value"]})
+    except Exception as e:
+        return jsonify({"hata": str(e)}), 500
+
+@app.route("/kur")
+def ep_kur():
+    try:
+        base = request.args.get("base", "USD").upper()
+        r = requests.get(f"https://open.er-api.com/v6/latest/{base}", timeout=10).json()
+        return jsonify({"base": base, "rates": {k: v for k, v in list(r.get("rates", {}).items())[:30]}})
+    except Exception as e:
+        return jsonify({"hata": str(e)}), 500
+
+@app.route("/kripto/<coin>")
+def ep_kripto(coin):
+    try:
+        r = requests.get(f"https://api.coingecko.com/api/v3/simple/price?ids={coin}&vs_currencies=usd,try", timeout=10).json()
+        return jsonify({"coin": coin, "fiyat": r.get(coin, {})})
+    except Exception as e:
+        return jsonify({"hata": str(e)}), 500
+
+@app.route("/telefon-dogrula/<gsm>")
+def ep_tel_dog(gsm):
+    g = norm_gsm(gsm)
+    return jsonify({"gsm": g, "gecerli": len(g) == 10 and g.startswith("5")})
+
+@app.route("/eposta-dogrula/<email>")
+def ep_ep_dog(email):
+    return jsonify(email_format(email))
+
+@app.route("/plaka-dogrula/<plaka>")
+def ep_plaka_dog(plaka):
+    p = plaka.strip().upper()
+    return jsonify({"plaka": p, "gecerli": bool(re.match(r"^(0[1-9]|[1-7][0-9]|8[01])([A-Z]{1,3})([0-9]{2,5})$", p))})
+
+# ============================================================
+# SİSTEM & ADMIN
+# ============================================================
 @app.route("/stats")
 def ep_stats():
-    conn = sqlite3.connect(DB_PATH)
-    c = conn.cursor()
+    conn = sqlite3.connect(DB_PATH); c = conn.cursor()
     stats = {t: c.execute(f"SELECT count(*) FROM {t}").fetchone()[0]
              for t in ["plaka", "tc", "gsm_tc", "telekom", "mernis", "turknet", "sicil"]}
     conn.close()
     return jsonify(stats)
 
-@app.route("/health")
-def ep_health():
+@app.route("/metrics")
+def ep_metrics():
+    return jsonify({"durum": "ok", "endpoint_sayaclari": REQ_COUNTER})
+
+@app.route("/uptime")
+def ep_uptime():
     return jsonify({"durum": "ok", "mesaj": "WROX API çalışıyor"})
+
+@app.route("/admin/logs")
+def ep_admin_logs():
+    return jsonify({"durum": "ok", "son_istekler": REQ_LOGS[-100:]})
+
+@app.route("/admin/backup")
+def ep_admin_backup():
+    if not os.path.exists(DB_PATH):
+        return jsonify({"hata": "DB yok"}), 404
+    return send_file(DB_PATH, as_attachment=True, download_name="wrox_api.db")
 
 @app.route("/telegram")
 def ep_tg():
@@ -924,8 +1360,7 @@ body{background:#000;color:#fff;min-height:100vh;display:flex;align-items:center
 
 @app.route("/docs")
 def ep_docs():
-    conn = sqlite3.connect(DB_PATH)
-    c = conn.cursor()
+    conn = sqlite3.connect(DB_PATH); c = conn.cursor()
     try:
         stats = {t: c.execute(f"SELECT count(*) FROM {t}").fetchone()[0]
                  for t in ["plaka", "tc", "gsm_tc", "telekom", "mernis", "turknet", "sicil"]}
@@ -941,8 +1376,15 @@ def ep_docs():
         ("📞 TC → GSM", "TC'den GSM.", "GET /tcgsm/&lt;TC&gt;", "/tcgsm/18445070762"),
         ("📂 2015 Mernis", "Mernis kaydı.", "GET /2015mernis/tc/&lt;TC&gt;", "/2015mernis/tc/18445070762"),
         ("🌐 TürkNet", "TürkNet kaydı.", "GET /turknet/tc/&lt;TC&gt;", "/turknet/tc/10003416746"),
-        ("⚖️ Sicil (Ad Soyad)", "Ad soyad ile sicil kaydı.", "GET /sicil/adsoyad?ad=&amp;soyad=", "/sicil/adsoyad?ad=berkay&soyad=gencturk"),
-        ("⚖️ Sicil (TC)", "Avukat TC ile sicil kaydı.", "GET /sicil/tc/&lt;TC&gt;", "/sicil/tc/19402658634"),
+        ("⚖️ Sicil (Ad Soyad)", "Ad soyad ile sicil.", "GET /sicil/adsoyad?ad=&amp;soyad=", "/sicil/adsoyad?ad=berkay&soyad=gencturk"),
+        ("⚖️ Sicil (TC)", "Avukat TC ile sicil.", "GET /sicil/tc/&lt;TC&gt;", "/sicil/tc/19402658634"),
+        ("❤️ Sevgi (2 İsim)", "İki isim arası sevgi.", "GET /sevgi/&lt;isim1&gt;/&lt;isim2&gt;", "/sevgi/Ahmet/Ayşe"),
+        ("❤️ Sevgi (1 İsim)", "İsmin sevgi puanı.", "GET /sevgi/&lt;isim&gt;", "/sevgi/Ahmet"),
+        ("🦶 Ayak Numarası", "TC'den ayak numarası.", "GET /ayak/&lt;TC&gt;", "/ayak/18445070762"),
+        ("🔎 Toplu Sorgu", "Tüm kaynaklardan birleşik.", "GET /toplu?ad=&amp;soyad=", "/toplu?ad=ahmet"),
+        ("📄 Rapor (TC)", "TC için PDF rapor.", "GET /rapor/&lt;TC&gt;", "/rapor/18445070762"),
+        ("📄 Rapor (Ad Soyad)", "Ad soyad PDF raporu.", "GET /rapor/adsoyad?ad=&amp;soyad=", "/rapor/adsoyad?ad=ahmet&soyad=aydogdu"),
+        ("🎓 Karne (TC)", "Eğlenceli kişi karnesi.", "GET /karne/&lt;TC&gt;", "/karne/18445070762"),
         ("✅ TC Doğrula", "TC doğrulama.", "GET /tc-dogrula/&lt;TC&gt;", "/tc-dogrula/18445070762"),
         ("✅ IBAN Doğrula", "IBAN doğrulama.", "GET /iban-dogrula/&lt;IBAN&gt;", "/iban-dogrula/TR330006100519786457841326"),
         ("🌍 OSINT IP", "IP bilgisi.", "GET /osint/ip/&lt;IP&gt;", "/osint/ip/8.8.8.8"),
@@ -952,8 +1394,8 @@ def ep_docs():
         ("🧭 Subdomain", "CRT.sh subdomain.", "GET /osint/subdomain/&lt;domain&gt;", "/osint/subdomain/google.com"),
         ("🧠 Teknoloji", "Teknoloji tespiti.", "GET /osint/technology/&lt;domain&gt;", "/osint/technology/google.com"),
         ("🕰 Wayback", "Wayback snapshot.", "GET /osint/wayback/&lt;domain&gt;", "/osint/wayback/google.com"),
-        ("✈️ Telegram", "DM aç.", "GET /telegram", "/telegram"),
         ("📊 Stats", "Kayıt sayıları.", "GET /stats", "/stats"),
+        ("📈 Metrics", "Endpoint sayaçları.", "GET /metrics", "/metrics"),
     ]
 
     card_html = "".join(f"""
@@ -1015,17 +1457,17 @@ BASE = "https://wrox-api.onrender.com"
 print(requests.get(f"{{BASE}}/tc/18445070762").json())
 print(requests.get(f"{{BASE}}/adsoyad", params={{"ad":"ahmet","il":"adana"}}).json())
 print(requests.get(f"{{BASE}}/sicil/adsoyad", params={{"ad":"berkay","soyad":"gencturk"}}).json())
-print(requests.get(f"{{BASE}}/plaka/34KG4978").json())</pre>
+print(requests.get(f"{{BASE}}/sevgi/Ahmet/Ayşe").json())</pre>
 
 <pre>💻 cURL Örnekleri:
 curl "https://wrox-api.onrender.com/tc/18445070762"
 curl "https://wrox-api.onrender.com/adsoyad?ad=ahmet&il=adana"
 curl "https://wrox-api.onrender.com/sicil/adsoyad?ad=berkay&soyad=gencturk"
-curl "https://wrox-api.onrender.com/plaka/34KG4978"</pre>
+curl "https://wrox-api.onrender.com/sevgi/Ahmet/Ayşe"</pre>
 
 <pre>⚡ JavaScript (fetch) Örneği:
 const BASE = "https://wrox-api.onrender.com";
-const r = await fetch(`${{BASE}}/sicil/adsoyad?ad=berkay&soyad=gencturk`);
+const r = await fetch(`${{BASE}}/sevgi/Ahmet/Ayşe`);
 console.log(await r.json());</pre>
 </div>
 <script>
@@ -1048,6 +1490,9 @@ async function test(path) {{
 def ep_home():
     return "<body style='background:#000;color:#fff;font-family:sans-serif;padding:40px'><h1>WROX API</h1><p><a href='/docs' style='color:#4ade80'>/docs</a> | <a href='/telegram' style='color:#229ED9'>/telegram</a></p></body>"
 
+# ============================================================
+# KEEP-ALIVE
+# ============================================================
 def keep_alive():
     time.sleep(15)
     while True:
