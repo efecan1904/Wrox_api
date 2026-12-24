@@ -1,3 +1,7 @@
+# ============================================================
+# WROX API — Tüm Veri + OSINT + Eğlence + Rapor + Docs
+# (Sicil tamamen kaldırıldı)
+# ============================================================
 import os, re, io, ssl, json, time, math, socket, sqlite3, hashlib, logging, zipfile, threading
 from datetime import datetime, timedelta
 from flask import Flask, jsonify, request, send_file
@@ -14,13 +18,11 @@ logging.basicConfig(level=logging.INFO)
 app = Flask(__name__)
 
 DB_PATH = "wrox_api.db"
-SICIL_DB = "sicil.db"
 PLAKA_FILE = "Newton_Plaka_Data.txt"
 TC_FILE = "150k data tc ad soyad adres.txt"
 TELEKOM_FILE = "Turk_Telekom_Data_NewtonCheck.txt"
 MERNS_ZIP = "2015mernisdata.zip"
 TURKNET_ZIP = "Türknetdata.zip"
-SICIL_ZIP = "sicil.zip"
 
 TELEGRAM_USERNAME = "exercan"
 API_URL = os.environ.get("RENDER_EXTERNAL_URL") or os.environ.get("WEB_URL", "https://wrox-api.onrender.com")
@@ -166,70 +168,10 @@ def init_db():
         conn.commit()
     conn.close()
 
-def init_sicil():
-    conn = sqlite3.connect(SICIL_DB); c = conn.cursor()
-    c.execute("""CREATE TABLE IF NOT EXISTS sicil (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        kisi_adi TEXT, kisi_soyad TEXT, kisi_suc_adi TEXT,
-        kisi_tip_adi TEXT, dosya_no TEXT, kurum_adi TEXT,
-        kurum_turu TEXT, avukat_adi TEXT, avukat_soyadi TEXT,
-        avukat_tc TEXT, avukat_sicil_no TEXT)""")
-    c.execute("CREATE INDEX IF NOT EXISTS idx_sicil_ad ON sicil(kisi_adi)")
-    c.execute("CREATE INDEX IF NOT EXISTS idx_sicil_soyad ON sicil(kisi_soyad)")
-    conn.commit()
-    if os.path.exists(SICIL_ZIP) and c.execute("SELECT count(*) FROM sicil").fetchone()[0] == 0:
-        try:
-            with zipfile.ZipFile(SICIL_ZIP) as z:
-                for name in z.namelist():
-                    if not name.lower().endswith(".txt"): continue
-                    with z.open(name) as f:
-                        buffer = ""; sayi = 0
-                        for line in f:
-                            buffer += line.decode("utf-8", errors="ignore")
-                            while True:
-                                start = buffer.find("{")
-                                if start == -1: break
-                                depth, end = 0, -1
-                                for i in range(start, len(buffer)):
-                                    if buffer[i] == "{": depth += 1
-                                    elif buffer[i] == "}":
-                                        depth -= 1
-                                        if depth == 0: end = i; break
-                                if end == -1: break
-                                obj_str = buffer[start:end+1]; buffer = buffer[end+1:]
-                                try: k = json.loads(obj_str)
-                                except Exception: continue
-                                if "KISI_ADI" not in k and "KISI_SUC_ADI" not in k: continue
-                                c.execute("""INSERT INTO sicil (
-                                    kisi_adi, kisi_soyad, kisi_suc_adi, kisi_tip_adi,
-                                    dosya_no, kurum_adi, kurum_turu, avukat_adi,
-                                    avukat_soyadi, avukat_tc, avukat_sicil_no
-                                ) VALUES (?,?,?,?,?,?,?,?,?,?,?)""", (
-                                    k.get("KISI_ADI",""), k.get("KISI_SOYAD",""),
-                                    k.get("KISI_SUC_ADI",""), k.get("KISI_TIP_ADI",""),
-                                    k.get("DOSYA_NO",""), k.get("KURUM_ADI",""),
-                                    k.get("KURUM_TURU_ADI",""), k.get("AVUKAT_ADI",""),
-                                    k.get("AVUKAT_SOYADI",""), str(k.get("AVUKAT_TC_KIMLIK_NO","")),
-                                    k.get("AVUKAT_SICIL_NO","")))
-                                sayi += 1
-                                if sayi % 2000 == 0: conn.commit()
-                        conn.commit()
-                        print(f"[SICIL] Yüklendi: {sayi}")
-        except Exception as e:
-            print(f"[SICIL] Hata: {e}")
-    conn.close()
-
 init_db()
-if not os.path.exists(SICIL_DB):
-    init_sicil()
 
 def query_db(sql, params=()):
     conn = sqlite3.connect(DB_PATH); conn.row_factory = sqlite3.Row
-    c = conn.cursor(); c.execute(sql, params)
-    rows = [dict(r) for r in c.fetchall()]; conn.close(); return rows
-
-def sicil_query(sql, params=()):
-    conn = sqlite3.connect(SICIL_DB); conn.row_factory = sqlite3.Row
     c = conn.cursor(); c.execute(sql, params)
     rows = [dict(r) for r in c.fetchall()]; conn.close(); return rows
 
@@ -283,7 +225,7 @@ def _before():
         if len(REQ_LOGS) > 200: REQ_LOGS.pop(0)
     except Exception: pass
 
-# OSINT ve veri fonksiyonları (önceki kod ile aynı)
+# ---------- OSINT ----------
 def ip_info(ip):
     try: return requests.get(f"http://ip-api.com/json/{ip}?fields=status,country,regionName,city,isp,org,as,query,lat,lon,timezone,proxy,hosting,mobile", timeout=10).json()
     except Exception as e: return {"hata": str(e)}
@@ -604,24 +546,6 @@ def ep_il_ilce(il):
         if r["ilce"]: ilceler.add(r["ilce"])
     return jsonify({"il": il, "ilce_sayisi": len(ilceler), "ilceler": sorted(list(ilceler))})
 
-# ---------- SİCİL ENDPOINTLERİ (Ayrı DB) ----------
-@app.route("/sicil/adsoyad")
-def ep_sicil_ad():
-    ad = request.args.get("ad", "").strip().upper(); soyad = request.args.get("soyad", "").strip().upper()
-    if not ad and not soyad: return jsonify({"hata": "ad veya soyad gerekli"}), 400
-    sql = "SELECT * FROM sicil WHERE 1=1"; p = []
-    if ad: sql += " AND UPPER(kisi_adi) LIKE ?"; p.append(f"%{ad}%")
-    if soyad: sql += " AND UPPER(kisi_soyad) LIKE ?"; p.append(f"%{soyad}%")
-    sql += " LIMIT 50"
-    res = sicil_query(sql, p)
-    return jsonify({"durum": "ok", "toplam": len(res), "sonuc": res}) if res else (jsonify({"hata": "Kayıt yok"}), 404)
-
-@app.route("/sicil/tc/<tc>")
-def ep_sicil_tc(tc):
-    tc = re.sub(r"\D", "", tc)
-    res = sicil_query("SELECT * FROM sicil WHERE avukat_tc=? LIMIT 50", (tc,))
-    return jsonify({"durum": "ok", "toplam": len(res), "sonuc": res}) if res else (jsonify({"hata": "Kayıt yok"}), 404)
-
 # ---------- SEVGİ / AYAK / TOPLU ----------
 @app.route("/sevgi/<isim1>/<isim2>")
 def ep_sevgi(isim1, isim2):
@@ -680,9 +604,6 @@ def ep_toplu():
     if soyad: qn += " AND UPPER(soyad) LIKE ?"; ptn.append(f"%{soyad}%")
     if il: qn += " AND UPPER(il) LIKE ?"; ptn.append(f"%{il}%")
     sonuc["turknet"] = query_db(qn + " LIMIT 20", ptn)
-    ps = [f"%{ad or soyad}%"]; qs = "SELECT * FROM sicil WHERE UPPER(kisi_adi) LIKE ?"
-    if soyad: qs += " AND UPPER(kisi_soyad) LIKE ?"; ps.append(f"%{soyad}%")
-    sonuc["sicil"] = sicil_query(qs + " LIMIT 20", ps)
     toplam = sum(len(v) for v in sonuc.values())
     return jsonify({"durum": "ok", "toplam": toplam, "sonuc": sonuc}) if toplam else (jsonify({"hata": "Kayıt yok"}), 404)
 
@@ -710,8 +631,6 @@ def ep_rapor(tc):
     t = query_db("SELECT * FROM tc WHERE tc=?", (tc,))
     tn = query_db("SELECT * FROM turknet WHERE tc=?", (tc,))
     if not (m or t or tn): return jsonify({"hata": "Kayıt yok"}), 404
-    sic = sicil_query("SELECT * FROM sicil WHERE UPPER(kisi_adi)=? AND UPPER(kisi_soyad)=? LIMIT 20",
-                      (m[0]["ad"].upper(), m[0]["soyad"].upper())) if m else []
     buf = io.BytesIO()
     doc = SimpleDocTemplate(buf, pagesize=A4, rightMargin=1.5 * cm, leftMargin=1.5 * cm)
     styles = getSampleStyleSheet(); story = []
@@ -733,8 +652,6 @@ def ep_rapor(tc):
     if tn:
         nn = tn[0]
         _pdf_section(story, styles, "TürkNet", [("Ad Soyad", f"{nn.get('ad','')} {nn.get('soyad','')}"), ("İl / İlçe", f"{nn.get('il','')} / {nn.get('ilce','')}"), ("Mahalle / Cadde", f"{nn.get('mahalle','')} / {nn.get('cadde','')}"), ("GSM", nn.get("gsm", "")), ("E-posta", nn.get("email", "")), ("Tarife", nn.get("tarife", "")), ("Hizmet No", nn.get("hizmet_no", ""))])
-    if sic:
-        _pdf_section(story, styles, "Sicil Kayıtları", [("Dosya", f"{s.get('dosya_no','')} | Suç: {s.get('kisi_suc_adi','')} | Kurum: {s.get('kurum_adi','')}") for s in sic])
     doc.build(story); buf.seek(0)
     return send_file(buf, mimetype="application/pdf", download_name=f"wrox_rapor_{tc}.pdf", as_attachment=True)
 
@@ -826,11 +743,6 @@ def ep_stats():
     conn = sqlite3.connect(DB_PATH); c = conn.cursor()
     stats = {t: c.execute(f"SELECT count(*) FROM {t}").fetchone()[0] for t in ["plaka","tc","gsm_tc","telekom","mernis","turknet"]}
     conn.close()
-    try:
-        sconn = sqlite3.connect(SICIL_DB); sc = sconn.cursor()
-        stats["sicil"] = sc.execute("SELECT count(*) FROM sicil").fetchone()[0]; sconn.close()
-    except Exception:
-        stats["sicil"] = 0
     return jsonify(stats)
 
 @app.route("/metrics")
@@ -866,10 +778,6 @@ def ep_docs():
         stats = {t: c.execute(f"SELECT count(*) FROM {t}").fetchone()[0] for t in ["plaka","tc","gsm_tc","telekom","mernis","turknet"]}
     except Exception: stats = {}
     conn.close()
-    try:
-        sconn = sqlite3.connect(SICIL_DB); sc = sconn.cursor()
-        stats["sicil"] = sc.execute("SELECT count(*) FROM sicil").fetchone()[0]; sconn.close()
-    except Exception: stats["sicil"] = 0
 
     cards = [
         ("🔍 TC Sorgu", "TC ile birleşik tüm kayıtlar.", "/tc/18445070762"),
@@ -879,14 +787,11 @@ def ep_docs():
         ("📞 TC → GSM", "TC'den GSM.", "/tcgsm/18445070762"),
         ("📂 2015 Mernis", "Mernis kaydı.", "/2015mernis/tc/18445070762"),
         ("🌐 TürkNet", "TürkNet kaydı.", "/turknet/tc/10003416746"),
-        ("⚖️ Sicil (Ad Soyad)", "Ad soyad ile sicil.", "/sicil/adsoyad?ad=berkay&soyad=gencturk"),
-        ("⚖️ Sicil (TC)", "Avukat TC ile sicil.", "/sicil/tc/19402658634"),
         ("❤️ Sevgi (2 İsim)", "İki isim arası sevgi.", "/sevgi/Ahmet/Ayşe"),
         ("❤️ Sevgi (1 İsim)", "İsmin sevgi puanı.", "/sevgi/Ahmet"),
         ("🦶 Ayak Numarası", "TC'den ayak numarası.", "/ayak/18445070762"),
         ("🔎 Toplu Sorgu", "Tüm kaynaklardan birleşik.", "/toplu?ad=ahmet"),
         ("📄 Rapor (TC)", "TC için PDF rapor.", "/rapor/18445070762"),
-        ("📄 Rapor (Ad Soyad)", "Ad soyad PDF raporu.", "/rapor/adsoyad?ad=ahmet&soyad=aydogdu"),
         ("🎓 Karne (TC)", "Eğlenceli kişi karnesi.", "/karne/18445070762"),
         ("✅ TC Doğrula", "TC doğrulama.", "/tc-dogrula/18445070762"),
         ("✅ IBAN Doğrula", "IBAN doğrulama.", "/iban-dogrula/TR330006100519786457841326"),
@@ -928,7 +833,6 @@ body{{background:#000;color:#fff;line-height:1.6}}
 <div class="stat"><b>{stats.get("mernis",0):,}</b><small>2015 Mernis</small></div>
 <div class="stat"><b>{stats.get("turknet",0):,}</b><small>TürkNet</small></div>
 <div class="stat"><b>{stats.get("telekom",0):,}</b><small>Telekom</small></div>
-<div class="stat"><b>{stats.get("sicil",0):,}</b><small>Sicil</small></div>
 </div>{card_html}</div>
 <script>async function test(path){{const box=event.target.closest(".card").querySelector(".res-box");box.classList.add("show");box.textContent="⏳ Sorgulanıyor...";try{{const res=await fetch(path);box.textContent=JSON.stringify(await res.json(),null,2);}}catch(e){{box.textContent="❌ "+e.message;}}}}</script></body></html>"""
 
